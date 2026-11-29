@@ -101,6 +101,7 @@ canvas#game{display:block;border-radius:10px;box-shadow:0 0 0 1px rgba(214,194,1
         <dl class="rules">
           <dt>שליטה</dt><dd>חצים או WASD. בטלפון: החלקה על המסך או הכפתורים</dd>
           <dt>קורקינט</dt><dd>העיגול הצהוב נותן מהירות כפולה ל-6 שניות</dd>
+          <dt>ירי</dt><dd>חייל שרואה אותך בקו ישר מכוון קו לייזר אדום ויורה צרור מה-M16. צא מהקו או תיכנס לפינה</dd>
           <dt>קהל</dt><dd>עמוד צמוד לאנשים ברחוב והחיילים יאבדו אותך</dd>
           <dt>שלבים</dt><dd>בכל שלב יש יותר חיילים והם מהירים יותר</dd>
         </dl>
@@ -180,7 +181,7 @@ const $=id=>document.getElementById(id);
 
 let cols=19,rows=13,T=32,dpr=1;
 let wall=[],items=new Map(),papersLeft=0,spawnP={x:9,y:7},spawnS=[];
-let player,soldiers=[],peds=[],hidden=false,level=1,score=0,lives=3,best=0;
+let player,soldiers=[],peds=[],bullets=[],hidden=false,shotHit=false,level=1,score=0,lives=3,best=0;
 let state="menu",stateT=0,time=0,scooterT=0,dist=[],catcher=null,eatTone=0;
 let bg=null;
 
@@ -202,8 +203,17 @@ const sfx={
   boost(){[523,659,784,1046].forEach((f,i)=>tone(f,.12,"triangle",.05,0,i*.07))},
   caught(){tone(520,.7,"sawtooth",.05,90);tone(260,.7,"square",.03,60,.05)},
   clear(){[392,523,659,784,1046].forEach((f,i)=>tone(f,.16,"triangle",.05,0,i*.1))},
-  siren(){tone(700,.25,"sine",.02,950);tone(950,.25,"sine",.02,700,.25)}
+  siren(){tone(700,.25,"sine",.02,950);tone(950,.25,"sine",.02,700,.25)},
+  aim(){tone(1300,.04,"square",.025);tone(1000,.05,"square",.025,0,.08)},
+  shot(){
+    if(muted||!actx) return;
+    if(!noiseBuf){const n=Math.floor(actx.sampleRate*.18);noiseBuf=actx.createBuffer(1,n,actx.sampleRate);const d=noiseBuf.getChannelData(0);for(let i=0;i<n;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/n,3)}
+    const src=actx.createBufferSource(),f=actx.createBiquadFilter(),g=actx.createGain();
+    src.buffer=noiseBuf;f.type="lowpass";f.frequency.value=2200;g.gain.value=.22;
+    src.connect(f).connect(g).connect(actx.destination);src.start();
+  }
 };
+let noiseBuf=null;
 
 // ---------- level setup ----------
 function loadMap(i){
@@ -226,9 +236,9 @@ function resetActors(){
   soldiers=[];
   for(let i=0;i<n;i++){
     const s=spawnS[i];
-    soldiers.push({x:s.x,y:s.y,dir:null,kind:KINDS[i],wait:1+i*1.6,face:-1,view:"down",moving:false,alert:false,ph:Math.random()*6});
+    soldiers.push({x:s.x,y:s.y,dir:null,kind:KINDS[i],wait:1+i*1.6,face:-1,view:"down",moving:false,alert:false,ph:Math.random()*6,aimT:0,aimDir:null,cool:2+i*.5,flashT:-9});
   }
-  scooterT=0;catcher=null;hidden=false;
+  scooterT=0;catcher=null;hidden=false;bullets=[];shotHit=false;
   spawnPeds();
 }
 const BEARDS=["#2a1d14","#2a1d14","#8a8a8a","#d8d8d8",null];
@@ -316,8 +326,48 @@ function startGame(){
   state="ready";stateT=1.4;sfx.siren();
 }
 function caught(s){
-  state="caught";stateT=1.7;catcher=s;lives--;sfx.caught();
+  state="caught";stateT=1.7;catcher=s;shotHit=false;lives--;sfx.caught();
 }
+function shotDown(){
+  state="caught";stateT=1.7;catcher=null;shotHit=true;lives--;bullets=[];sfx.caught();
+}
+// ---------- shooting: a soldier with a clear straight line to you aims, then fires a 3-round burst ----------
+const pedOn=(x,y)=>peds.some(q=>Math.round(q.x)===x&&Math.round(q.y)===y);
+function canShoot(s){
+  if(hidden) return null;
+  const sx=Math.round(s.x),sy=Math.round(s.y),px=Math.round(player.x),py=Math.round(player.y);
+  let d=null,n=0;
+  if(sy===py&&Math.abs(s.y-player.y)<.3){d={x:Math.sign(px-sx),y:0};n=Math.abs(px-sx)}
+  else if(sx===px&&Math.abs(s.x-player.x)<.3){d={x:0,y:Math.sign(py-sy)};n=Math.abs(py-sy)}
+  if(!d||n<2||n>8) return null;
+  for(let i=1;i<n;i++){const cx=sx+d.x*i,cy=sy+d.y*i;if(isWall(cx,cy)||pedOn(cx,cy)) return null}
+  return d;
+}
+function startAim(s,d){
+  s.aimDir=d;s.aimT=Math.max(.45,.85-(level-1)*.07);s.moving=false;
+  if(d.x){s.face=d.x;s.view="side"}else s.view=d.y<0?"up":"down";
+  sfx.aim();
+}
+function fire(s){
+  const d=s.aimDir;
+  for(let i=0;i<3;i++) bullets.push({x:s.x+d.x*.45,y:s.y+d.y*.45,dx:d.x,dy:d.y,delay:i*.11,owner:s,live:false});
+  s.cool=2.2+Math.random()*1.6;
+}
+function updateBullets(dt){
+  for(const b of bullets){
+    if(b.dead) continue;
+    if(b.delay>0){b.delay-=dt;if(b.delay>0)continue;b.live=true;b.owner.flashT=time;sfx.shot();continue}
+    b.live=true;b.owner.flashT=Math.max(b.owner.flashT,time-.05);
+    for(let k=0;k<4;k++){
+      b.x+=b.dx*16*dt/4;b.y+=b.dy*16*dt/4;
+      if(isWall(Math.round(b.x),Math.round(b.y))){b.dead=true;sparks.push({x:b.x-b.dx*.3,y:b.y-b.dy*.3,t:time});break}
+      if(peds.some(q=>Math.hypot(q.x-b.x,q.y-b.y)<.4)){b.dead=true;break}
+      if(Math.hypot(player.x-b.x,player.y-b.y)<.38){shotDown();return}
+    }
+  }
+  bullets=bullets.filter(b=>!b.dead);
+}
+let sparks=[];
 function gameOver(){
   state="over";
   const rec=score>best;
@@ -351,11 +401,19 @@ function update(dt){
     const sp=Math.min(3.5+(level-1)*.25,4.7);
     for(const s of soldiers){
       if(s.wait>0){s.wait-=dt;s.moving=false;continue}
-      moveEntity(s,sp*dt,soldierChoose);
-      s.moving=!!s.dir;setFacing(s);
+      s.cool=Math.max(0,s.cool-dt);
+      if(s.aimT>0){
+        s.aimT-=dt;s.moving=false;
+        if(s.aimT<=0) fire(s);
+      }else{
+        const d=s.cool<=0?canShoot(s):null;
+        if(d) startAim(s,d);
+        else{moveEntity(s,sp*dt,soldierChoose);s.moving=!!s.dir;setFacing(s)}
+      }
       s.alert=!hidden&&distAt(s.x,s.y)<=6;
       if(Math.hypot(s.x-p.x,s.y-p.y)<.62){caught(s);break}
     }
+    if(state==="playing") updateBullets(dt);
     if(state==="playing"&&papersLeft===0){state="clear";stateT=2.2;score+=500*level;sfx.clear()}
   }else if(state==="caught"){
     stateT-=dt;
@@ -597,7 +655,7 @@ function drawHaredi(g,x,y,s,t,moving,face,view,o={}){
 }
 
 // The chaser: IDF-style olive uniform, helmet with net cover, vest, rifle
-function drawSoldier(g,x,y,s,t,moving,face,view,alert){
+function drawSoldier(g,x,y,s,t,moving,face,view,alert,aim,flash){
   g.save();g.translate(x,y);if(face<0)g.scale(-1,1);
   const w=moving?Math.sin(t*15):0,bob=moving?Math.abs(w)*s*.03:0;
   g.fillStyle="rgba(0,0,0,.35)";g.beginPath();g.ellipse(0,s*.42,s*.27,s*.08,0,0,7);g.fill();
@@ -606,10 +664,10 @@ function drawSoldier(g,x,y,s,t,moving,face,view,alert){
   g.fillStyle="#4d5a2b";
   g.fillRect(-s*.12+w*s*.05,s*.15,s*.1,s*.22);g.fillRect(s*.02-w*s*.05,s*.15,s*.1,s*.22);
   g.fillStyle="#1b1710";g.fillRect(-s*.14+w*s*.05,s*.33,s*.14,s*.07);g.fillRect(s*.01-w*s*.05,s*.33,s*.14,s*.07);
-  // rifle behind body
-  g.save();g.rotate(-.5);g.fillStyle="#22252a";
+  // rifle slung behind body
+  if(!aim){g.save();g.rotate(-.5);g.fillStyle="#22252a";
   g.fillRect(-s*.32,-s*.02,s*.56,s*.055);g.fillRect(-s*.1,s*.02,s*.05,s*.1);g.fillRect(-s*.34,-s*.03,s*.08,s*.09);
-  g.restore();
+  g.restore();}
   // arms
   g.fillStyle="#5b6b34";
   rr(g,-s*.27,-s*.08-w*s*.03,s*.08,s*.24,s*.04);g.fill();
@@ -638,6 +696,12 @@ function drawSoldier(g,x,y,s,t,moving,face,view,alert){
   g.strokeStyle="rgba(30,36,15,.7)";g.lineWidth=Math.max(1,s*.012);
   for(let i=-3;i<=3;i++){g.beginPath();g.moveTo(i*s*.05,hy-s*.2);g.lineTo(i*s*.06,hy-s*.06);g.stroke()}
   g.fillStyle="#6b7a3a";for(let i=0;i<6;i++){g.beginPath();g.arc(-s*.16+i*s*.065,hy-s*.06,s*.02,0,7);g.fill()}
+  if(aim){
+    g.save();g.translate(0,aim.y?s*.02:-s*.02);
+    if(aim.y) g.rotate(aim.y>0?Math.PI/2:-Math.PI/2);
+    drawM16(g,s,flash);
+    g.restore();
+  }
   g.restore();
   if(alert){
     const a=.6+.4*Math.sin(t*12);
@@ -646,6 +710,23 @@ function drawSoldier(g,x,y,s,t,moving,face,view,alert){
   }
 }
 
+// M16: stock, receiver with carry handle, handguard, barrel, front sight, magazine
+function drawM16(g,s,flash){
+  g.fillStyle="#1c1e22";
+  g.fillRect(-s*.24,-s*.035,s*.15,s*.07);
+  g.fillRect(-s*.1,-s*.045,s*.25,s*.08);
+  g.fillRect(-s*.04,-s*.085,s*.13,s*.022);g.fillRect(-s*.04,-s*.085,s*.022,s*.045);g.fillRect(s*.07,-s*.085,s*.022,s*.045);
+  g.fillRect(s*.06,s*.03,s*.05,s*.12);
+  g.fillRect(-s*.05,s*.03,s*.04,s*.08);
+  g.fillStyle="#2c3036";g.fillRect(s*.15,-s*.035,s*.17,s*.06);
+  g.fillStyle="#111";g.fillRect(s*.32,-s*.014,s*.15,s*.026);g.fillRect(s*.3,-s*.075,s*.022,s*.045);
+  g.fillStyle="#d9a57a";g.beginPath();g.arc(-s*.02,s*.07,s*.035,0,7);g.fill();g.beginPath();g.arc(s*.22,s*.04,s*.035,0,7);g.fill();
+  if(flash){
+    g.fillStyle="#fff3b0";g.beginPath();
+    for(let i=0;i<10;i++){const a=i*Math.PI/5,r=i%2?s*.05:s*.13;g.lineTo(s*.52+Math.cos(a)*r,Math.sin(a)*r)}
+    g.fill();
+  }
+}
 function drawPaper(g,cx,cy,k){
   const s=T,b=Math.sin(time*3+k)*s*.03;
   g.save();g.translate(cx,cy+b);g.rotate(((k*37)%10-5)*.04);
@@ -669,7 +750,7 @@ function bubble(g,x,y,text){
   const w=g.measureText(text).width+T*.4,h=T*.62;
   g.fillStyle="#fff";rr(g,x-w/2,y-h,w,h,T*.15);g.fill();
   g.beginPath();g.moveTo(x-T*.1,y);g.lineTo(x+T*.1,y);g.lineTo(x,y+T*.15);g.fill();
-  g.fillStyle="#c0262b";g.textAlign="center";g.textBaseline="middle";g.fillText(text,x,y-h/2+1);
+  g.fillStyle="#c0262b";g.textAlign="center";g.textBaseline="middle";g.direction="rtl";g.fillText(text,x,y-h/2+1);g.direction="ltr";
 }
 function banner(text,sub){
   const W=cols*T,H=rows*T;
@@ -690,6 +771,22 @@ function render(){
     type==="paper"?drawPaper(ctx,cx,cy,k):drawScooterItem(ctx,cx,cy);
   }
   if(!player) return;
+  for(const s of soldiers){
+    if(!(s.aimT>0&&state==="playing")) continue;
+    let ex=Math.round(s.x),ey=Math.round(s.y);
+    while(!isWall(ex+s.aimDir.x,ey+s.aimDir.y)){ex+=s.aimDir.x;ey+=s.aimDir.y}
+    const x0=(s.x+.5+s.aimDir.x*.5)*T,y0=(s.y+.5+s.aimDir.y*.5)*T,x1=(ex+.5+s.aimDir.x*.45)*T,y1=(ey+.5+s.aimDir.y*.45)*T;
+    ctx.lineCap="round";
+    ctx.strokeStyle="rgba(255,40,50,.25)";ctx.lineWidth=Math.max(5,T*.2);
+    ctx.beginPath();ctx.moveTo(x0,y0);ctx.lineTo(x1,y1);ctx.stroke();
+    ctx.strokeStyle=`rgba(255,70,80,${.75+.25*Math.sin(time*30)})`;ctx.lineWidth=Math.max(2,T*.06);
+    ctx.beginPath();ctx.moveTo(x0,y0);ctx.lineTo(x1,y1);ctx.stroke();
+    const px=(player.x+.5)*T,py=(player.y+.5)*T;
+    if(Math.abs((s.aimDir.x?y0:x0)-(s.aimDir.x?py:px))<T*.3){
+      ctx.strokeStyle="#ff4650";ctx.lineWidth=Math.max(1.5,T*.04);
+      ctx.beginPath();ctx.arc(px,py,T*.3,0,7);ctx.moveTo(px-T*.42,py);ctx.lineTo(px+T*.42,py);ctx.moveTo(px,py-T*.42);ctx.lineTo(px,py+T*.42);ctx.stroke();
+    }
+  }
   const actors=soldiers.map(s=>({s,y:s.y})).concat(peds.map(q=>({q,y:q.y})),[{p:player,y:player.y}]).sort((a,b)=>a.y-b.y);
   for(const a of actors){
     if(a.p){
@@ -702,9 +799,19 @@ function render(){
       drawHaredi(ctx,(q.x+.5)*T,(q.y+.5)*T,T*q.size,time+q.ph,q.moving&&state==="playing",q.face,q.view,q.look);
     }else{
       const s=a.s;
-      drawSoldier(ctx,(s.x+.5)*T,(s.y+.5)*T,T*1.05,time+s.ph,s.moving&&state==="playing",s.face,s.view,s.alert&&state==="playing");
+      drawSoldier(ctx,(s.x+.5)*T,(s.y+.5)*T,T*1.05,time+s.ph,s.moving&&state==="playing",s.face,s.view,s.alert&&state==="playing"&&!(s.aimT>0),
+        (s.aimT>0||time-s.flashT<.4)?s.aimDir:null,time-s.flashT<.06);
     }
   }
+  for(const b of bullets){
+    if(!b.live) continue;
+    const bx=(b.x+.5)*T,by=(b.y+.5)*T;
+    ctx.strokeStyle="#ffe08a";ctx.lineWidth=Math.max(2,T*.06);ctx.lineCap="round";
+    ctx.beginPath();ctx.moveTo(bx-b.dx*T*.4,by-b.dy*T*.4);ctx.lineTo(bx,by);ctx.stroke();
+  }
+  sparks=sparks.filter(k=>time-k.t<.2);
+  for(const k of sparks){const a=1-(time-k.t)/.2;ctx.fillStyle=`rgba(255,220,140,${a})`;ctx.beginPath();ctx.arc((k.x+.5)*T,(k.y+.5)*T,T*.12*(1.5-a),0,7);ctx.fill()}
+  if(state==="caught"&&shotHit) bubble(ctx,(player.x+.5)*T,(player.y-.25)*T,"נפגעת!");
   if(state==="caught"&&catcher) bubble(ctx,(catcher.x+.5)*T,(catcher.y-.25)*T,"עצור!");
   if(state==="ready") banner(stateT>.5?`שלב ${level}`:"רוץ!",stateT>.5?(lives<3&&score>0?`נשארו ${lives} חיים`:"אסוף את כל טופסי הפטור"):"");
   if(state==="clear") banner(`שלב ${level} נקי!`,`בונוס ${500*level}`);
