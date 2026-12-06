@@ -1,163 +1,169 @@
 #!/usr/bin/env python3
-"""Build site/js/foods-data.js from the official USDA FoodData Central dataset.
+"""Build the food data from the Israeli national nutrition database (Tzameret).
 
-Source: USDA FoodData Central, SR Legacy (April 2018 release), CSV download:
-  https://fdc.nal.usda.gov/fdc-datasets/FoodData_Central_sr_legacy_food_csv_2018-04.zip
+Source: Israel Ministry of Health, "מאגר התזונה הלאומי הישראלי" (Tzameret), published on the
+government open-data portal: https://data.gov.il/dataset/nutrition-database
+  - foods (per 100 g):          resource c3cb0630-0650-46c1-a068-82d575c094b2
+  - unit names:                 resource 98fb46fe-e8de-4067-94d2-b0a8ea4269da
+  - unit weights per food:      resource 755d28c0-75f7-40e1-9c8c-ecdd106f9b2d
 
 Usage:
-  python3 tools/build_foods.py <path-to-extracted-csv-folder>
+  python3 tools/build_foods.py [cache_dir]
+Downloads the three tables through the CKAN datastore API (cached in cache_dir if given),
+then writes:
+  site/data/foods.json   — every food (except FFQ questionnaire aggregates), with portion units
+  site/js/core-foods.js  — ~120 hand-picked everyday foods with hand-checked diet/allergen tags,
+                           used for "foods I like" and for suggestions.
 
-All values are per 100 g of the edible portion, exactly as published by USDA.
-Nothing is estimated or rounded beyond what USDA publishes (we round to 2 decimals).
+Notes on the data (verified against USDA for the same foods):
+  - "carbohydrates" is AVAILABLE carbohydrate (fiber excluded), as on Israeli/EU labels.
+  - "vitamin_a_re" values equal USDA's RAE values (e.g. carrot 835 µg), so they compare to the RDA.
+  - "folate_dfe" is empty for every food; total folate (µg) is used instead.
+  - Missing values (null) mean "not measured", not zero.
 """
-import csv
 import json
 import os
+import re
 import sys
+import urllib.request
 
-# USDA nutrient id -> our key
-NUTRIENTS = {
-    1008: "kcal", 1003: "protein", 1004: "fat", 1005: "carbs", 1079: "fiber",
-    2000: "sugar", 1258: "satFat", 1093: "sodium",
-    1087: "calcium", 1089: "iron", 1090: "magnesium", 1092: "potassium", 1095: "zinc",
-    1106: "vitA", 1162: "vitC", 1114: "vitD", 1109: "vitE", 1185: "vitK",
-    1165: "b1", 1166: "b2", 1167: "b3", 1175: "b6", 1190: "folate", 1178: "b12",
-}
+API = "https://data.gov.il/api/3/action/datastore_search?resource_id={rid}&limit=1000&offset={off}"
+RES_FOODS = "c3cb0630-0650-46c1-a068-82d575c094b2"
+RES_UNITS = "98fb46fe-e8de-4067-94d2-b0a8ea4269da"
+RES_FOOD_UNITS = "755d28c0-75f7-40e1-9c8c-ecdd106f9b2d"
 
-# fdc_id: (Hebrew name, category, tags)
+# our key -> Tzameret column
+FIELDS = [
+    ("kcal", "food_energy"), ("protein", "protein"), ("fat", "total_fat"), ("carbs", "carbohydrates"),
+    ("fiber", "total_dietary_fiber"), ("sugar", "total_sugars"), ("satFat", "saturated_fat"),
+    ("sodium", "sodium"), ("calcium", "calcium"), ("iron", "iron"), ("magnesium", "magnesium"),
+    ("potassium", "potassium"), ("zinc", "zinc"), ("vitA", "vitamin_a_re"), ("vitC", "vitamin_c"),
+    ("vitD", "vitamin_d"), ("vitE", "vitamin_e"), ("vitK", "vitamin_k"), ("b1", "thiamin"),
+    ("b2", "riboflavin"), ("b3", "niacin"), ("b6", "vitamin_b6"), ("folate", "folate"),
+    ("b12", "vitamin_b12"),
+]
+
+# Core foods: code -> (category, tags[, suggest]) — tags checked by hand.
 # tags: meat, fish, shellfish, dairy, lactose, egg, peanut, treenut, soy, gluten, sesame, animal
-FOODS = {
-    171287: ("ביצה (נא)", "eggs", ["egg", "animal"]),
-    173424: ("ביצה קשה", "eggs", ["egg", "animal"]),
-    172475: ("טופו קשה", "plant_protein", ["soy"]),
-    172476: ("טופו רגיל", "plant_protein", ["soy"]),
-    174272: ("טמפה", "plant_protein", ["soy"]),
-    168147: ("סייטן / גלוטן חיטה", "plant_protein", ["gluten"]),
-    168411: ("אדממה (מבושל)", "plant_protein", ["soy"]),
-    171477: ("חזה עוף (צלוי)", "meat", ["meat", "animal"]),
-    171077: ("חזה עוף (נא)", "meat", ["meat", "animal"]),
-    172388: ("פרגית / ירך עוף (צלויה)", "meat", ["meat", "animal"]),
-    174516: ("חזה הודו (צלוי)", "meat", ["meat", "animal"]),
-    171799: ("בשר בקר טחון 20% שומן (מבושל)", "meat", ["meat", "animal"]),
-    171794: ("בשר בקר טחון 10% שומן (מבושל)", "meat", ["meat", "animal"]),
-    171796: ("בשר בקר טחון 15% שומן (נא)", "meat", ["meat", "animal"]),
-    168634: ("סטייק סינטה רזה (צלוי)", "meat", ["meat", "animal"]),
-    172544: ("בשר כבש טחון (צלוי)", "meat", ["meat", "animal"]),
-    175168: ("סלמון מגודל (מבושל)", "fish", ["fish", "animal"]),
-    171998: ("סלמון בר (מבושל)", "fish", ["fish", "animal"]),
-    173709: ("טונה בהירה במים (מסוננת)", "fish", ["fish", "animal"]),
-    175177: ("אמנון / טילאפיה (מבושל)", "fish", ["fish", "animal"]),
-    171956: ("בקלה / קוד (מבושל)", "fish", ["fish", "animal"]),
-    175139: ("סרדינים בשמן (מסוננים)", "fish", ["fish", "animal"]),
-    175180: ("שרימפס (מבושל)", "fish", ["shellfish", "animal"]),
-    168878: ("אורז לבן (מבושל)", "grains", []),
-    169704: ("אורז מלא (מבושל)", "grains", []),
-    169737: ("פסטה (מבושלת)", "grains", ["gluten"]),
-    169700: ("קוסקוס (מבושל)", "grains", ["gluten"]),
-    170287: ("בורגול (מבושל)", "grains", ["gluten"]),
-    168917: ("קינואה (מבושלת)", "grains", []),
-    173904: ("שיבולת שועל (יבשה)", "grains", ["gluten"]),
-    172688: ("לחם מחיטה מלאה", "grains", ["gluten"]),
-    174924: ("לחם לבן", "grains", ["gluten"]),
-    174915: ("פיתה לבנה", "grains", ["gluten"]),
-    170440: ("תפוח אדמה (מבושל)", "grains", []),
-    168483: ("בטטה (אפויה)", "grains", []),
-    169999: ("תירס (מבושל)", "vegetables", []),
-    172421: ("עדשים (מבושלות)", "legumes", []),
-    173757: ("חומוס גרגירים (מבושל)", "legumes", []),
-    173735: ("שעועית שחורה (מבושלת)", "legumes", []),
-    170017: ("אפונה ירוקה (מבושלת)", "legumes", []),
-    174289: ("חומוס ממרח (מסחרי)", "legumes", ["sesame"]),
-    170189: ("טחינה גולמית", "nuts", ["sesame"]),
-    168409: ("מלפפון", "vegetables", []),
-    170457: ("עגבנייה", "vegetables", []),
-    170108: ("פלפל אדום", "vegetables", []),
-    169247: ("חסה רומית", "vegetables", []),
-    168462: ("תרד (טרי)", "vegetables", []),
-    170379: ("ברוקולי (טרי)", "vegetables", []),
-    169967: ("ברוקולי (מבושל)", "vegetables", []),
-    170397: ("כרובית (מבושלת)", "vegetables", []),
-    170393: ("גזר", "vegetables", []),
-    169291: ("קישוא", "vegetables", []),
-    170000: ("בצל", "vegetables", []),
-    169251: ("פטריות שמפיניון", "vegetables", []),
-    171705: ("אבוקדו", "fruits", []),
-    173944: ("בננה", "fruits", []),
-    171688: ("תפוח עץ (עם קליפה)", "fruits", []),
-    169097: ("תפוז", "fruits", []),
-    167762: ("תותים", "fruits", []),
-    171711: ("אוכמניות", "fruits", []),
-    174683: ("ענבים", "fruits", []),
-    169910: ("מנגו", "fruits", []),
-    167765: ("אבטיח", "fruits", []),
-    169134: ("רימון", "fruits", []),
-    168191: ("תמר מג'הול", "fruits", []),
-    171267: ("חלב 2%", "dairy", ["dairy", "lactose", "animal"]),
-    170872: ("חלב 1%", "dairy", ["dairy", "lactose", "animal"]),
-    170894: ("יוגורט יווני 0%", "dairy", ["dairy", "lactose", "animal"]),
-    171284: ("יוגורט טבעי (חלב מלא)", "dairy", ["dairy", "lactose", "animal"]),
-    172182: ("קוטג' 2%", "dairy", ["dairy", "lactose", "animal"]),
-    172179: ("קוטג' (שומן מלא)", "dairy", ["dairy", "lactose", "animal"]),
-    171248: ("ריקוטה (חלב דל שומן)", "dairy", ["dairy", "lactose", "animal"]),
-    170847: ("מוצרלה (חלב דל שומן)", "dairy", ["dairy", "lactose", "animal"]),
-    173414: ("גבינה צהובה צ'דר", "dairy", ["dairy", "animal"]),
-    173420: ("גבינת פטה", "dairy", ["dairy", "lactose", "animal"]),
-    173418: ("גבינת שמנת", "dairy", ["dairy", "lactose", "animal"]),
-    173430: ("חמאה (ללא מלח)", "fats", ["dairy", "animal"]),
-    173177: ("אבקת חלבון מי גבינה (איזולט)", "dairy", ["dairy", "lactose", "animal"]),
-    172456: ("משקה סויה (מועשר בסידן)", "plant_protein", ["soy"]),
-    174832: ("משקה שקדים לא ממותק", "nuts", ["treenut"]),
-    172470: ("חמאת בוטנים (ללא מלח)", "nuts", ["peanut"]),
-    173806: ("בוטנים קלויים (ללא מלח)", "nuts", ["peanut"]),
-    170567: ("שקדים", "nuts", ["treenut"]),
-    170187: ("אגוזי מלך", "nuts", ["treenut"]),
-    170562: ("גרעיני חמנייה (קלופים)", "nuts", []),
-    170554: ("זרעי צ'יה", "nuts", []),
-    171413: ("שמן זית", "fats", []),
-    169640: ("דבש", "sweets", ["animal"]),
-    169655: ("סוכר לבן", "sweets", []),
+# Refined soy oil is not tagged as soy (exempt from allergen labelling; FDA FALCPA).
+# Oats are tagged gluten (cross-contamination; conservative). Aged hard cheese: dairy, not lactose.
+E, M, FI, D, L = ["egg", "animal"], ["meat", "animal"], ["fish", "animal"], ["dairy", "animal"], ["dairy", "lactose", "animal"]
+CORE = {
+    1561: ("eggs", E), 1564: ("eggs", E), 1570: ("eggs", E),
+    805: ("meat", M), 873: ("meat", M), 924: ("meat", M), 944: ("meat", M), 1478: ("meat", M),
+    609: ("meat", M), 729: ("meat", M), 667: ("meat", M),
+    1298: ("fish", FI), 1360: ("fish", FI), 1153: ("fish", FI), 1182: ("fish", FI), 9687: ("fish", FI),
+    1316: ("fish", FI), 1373: ("fish", ["shellfish", "animal"]),
+    10141: ("plant_protein", ["soy"]), 1704: ("plant_protein", ["soy"]), 9589: ("plant_protein", ["soy"]),
+    9851: ("plant_protein", ["gluten"]), 8221: ("plant_protein", ["soy"]), 1749: ("plant_protein", ["soy"]),
+    8547: ("plant_protein", []),
+    1669: ("legumes", []), 1653: ("legumes", []), 1615: ("legumes", []), 1605: ("legumes", []),
+    1661: ("legumes", []), 1640: ("legumes", ["sesame"]),
+    2721: ("grains", []), 2727: ("grains", []), 8552: ("grains", ["gluten"]), 8553: ("grains", ["gluten"]),
+    9550: ("grains", ["gluten"]), 2773: ("grains", []), 8199: ("grains", ["gluten"]), 2625: ("grains", ["gluten"]),
+    8348: ("grains", ["gluten"]), 2062: ("grains", ["gluten"]), 1955: ("grains", ["gluten"]),
+    3459: ("grains", []), 3654: ("grains", []), 3961: ("vegetables", []), 2590: ("grains", []),
+    3793: ("vegetables", []), 3663: ("vegetables", []), 3839: ("vegetables", []), 3588: ("vegetables", []),
+    3590: ("vegetables", []), 3612: ("vegetables", []), 3615: ("vegetables", []), 3776: ("vegetables", []),
+    3626: ("vegetables", []), 3848: ("vegetables", []), 3794: ("vegetables", []), 3982: ("vegetables", []),
+    3820: ("vegetables", []), 3812: ("vegetables", []), 3767: ("vegetables", []), 3756: ("vegetables", []),
+    3762: ("vegetables", []),
+    3223: ("fruits", []), 3225: ("fruits", []), 3201: ("fruits", []), 3120: ("fruits", []), 3127: ("fruits", []),
+    3339: ("fruits", []), 3327: ("fruits", []), 3250: ("fruits", []), 3263: ("fruits", []), 3322: ("fruits", []),
+    3228: ("fruits", []), 3308: ("fruits", []), 8213: ("fruits", []), 3283: ("fruits", []), 3276: ("fruits", []),
+    3255: ("fruits", []),
+    15: ("dairy", L), 25: ("dairy", L), 41: ("dairy", L), 94: ("dairy", L), 493: ("dairy", L), 500: ("dairy", L),
+    494: ("dairy", L), 525: ("dairy", L), 522: ("dairy", L), 435: ("dairy", L), 447: ("dairy", L),
+    423: ("dairy", L), 472: ("dairy", D), 8712: ("dairy", L),
+    1858: ("nuts", ["peanut"]), 1843: ("nuts", ["peanut"]), 1815: ("nuts", ["treenut"]),
+    1854: ("nuts", ["treenut"]), 1828: ("nuts", ["treenut"]), 1873: ("nuts", []), 9440: ("nuts", []),
+    1899: ("nuts", []), 1898: ("nuts", ["sesame"]), 8549: ("nuts", ["treenut"]),
+    4443: ("fats", []), 4282: ("fats", []),
+    4385: ("fats", D, False), 4544: ("sweets", ["animal"], False), 4670: ("sweets", ["dairy"], False),
 }
 
 
-def main(folder):
-    foods = {}
-    with open(os.path.join(folder, "food.csv"), newline="") as f:
-        for row in csv.DictReader(f):
-            fid = int(row["fdc_id"])
-            if fid in FOODS:
-                foods[fid] = row["description"]
-    missing = set(FOODS) - set(foods)
+def fetch(rid, cache_dir):
+    path = os.path.join(cache_dir, rid + ".json") if cache_dir else None
+    if path and os.path.exists(path):
+        return json.load(open(path, encoding="utf-8"))
+    out, off = [], 0
+    while True:
+        r = json.load(urllib.request.urlopen(API.format(rid=rid, off=off), timeout=120))["result"]
+        out += r["records"]
+        off += 1000
+        if off >= r["total"]:
+            break
+    if path:
+        json.dump(out, open(path, "w", encoding="utf-8"), ensure_ascii=False)
+    return out
+
+
+def num(v):
+    if v in (None, ""):
+        return None
+    v = float(v)
+    return round(v, 3) if abs(v) < 10 else round(v, 1)
+
+
+def clean(s):
+    s = re.sub(r"\s+", " ", (s or "")).strip()
+    return re.sub(r"\s+,", ",", s)
+
+
+def main():
+    cache = sys.argv[1] if len(sys.argv) > 1 else None
+    if cache:
+        os.makedirs(cache, exist_ok=True)
+    foods = fetch(RES_FOODS, cache)
+    unit_names = {str(u["smlmida"]): clean(u["shmmida"]) for u in fetch(RES_UNITS, cache)}
+    units = {}
+    for r in fetch(RES_FOOD_UNITS, cache):
+        name = unit_names.get(str(r["mida"]))
+        grams = num(r["mishkal"])
+        if not name or not grams or name in ("גרמים", "קילוגרם") or grams <= 1.5 and "יחידה" not in name:
+            continue
+        units.setdefault(int(r["mmitzrach"]), []).append([name, round(grams, 1)])
+
+    out, by_code = [], {}
+    for f in foods:
+        name = clean(f["shmmitzrach"])
+        if "FFQ" in name + (f.get("english_name") or "") or f["food_energy"] in (None, ""):
+            continue
+        vals = [num(f[col]) for _, col in FIELDS]
+        code = int(f["Code"])
+        u = sorted({(n, g) for n, g in units.get(code, [])}, key=lambda x: x[1])
+        row = [code, name, vals, [list(x) for x in u]]
+        out.append(row)
+        by_code[code] = row
+
+    missing = [c for c in CORE if c not in by_code]
     if missing:
-        sys.exit(f"Missing FDC ids in dataset: {sorted(missing)}")
+        sys.exit(f"core codes not found: {missing}")
 
-    values = {fid: {} for fid in FOODS}
-    with open(os.path.join(folder, "food_nutrient.csv"), newline="") as f:
-        for row in csv.DictReader(f):
-            fid = int(row["fdc_id"])
-            nid = int(row["nutrient_id"])
-            if fid in values and nid in NUTRIENTS:
-                values[fid][NUTRIENTS[nid]] = round(float(row["amount"]), 2)
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "site")
+    os.makedirs(os.path.join(root, "data"), exist_ok=True)
+    payload = {
+        "source": "Israel Ministry of Health, Tzameret national nutrition database (data.gov.il/dataset/nutrition-database)",
+        "fields": [k for k, _ in FIELDS],
+        "foods": out,
+    }
+    with open(os.path.join(root, "data", "foods.json"), "w", encoding="utf-8") as fh:
+        json.dump(payload, fh, ensure_ascii=False, separators=(",", ":"))
 
-    out = []
-    for fid, (he, cat, tags) in FOODS.items():
-        v = values[fid]
-        for key in ("kcal", "protein", "fat", "carbs"):
-            if key not in v:
-                sys.exit(f"{fid} missing core nutrient {key}")
-        out.append({"id": fid, "he": he, "en": foods[fid], "cat": cat, "tags": tags, "per100g": v})
-
-    out.sort(key=lambda x: x["he"])
-    js = (
-        "// AUTO-GENERATED by tools/build_foods.py — do not edit by hand.\n"
-        "// Source: USDA FoodData Central, SR Legacy (2018-04). Values per 100 g.\n"
-        "// Each item's id is its FDC id: https://fdc.nal.usda.gov/food-details/<id>/nutrients\n"
-        "window.FOODS = " + json.dumps(out, ensure_ascii=False, indent=0) + ";\n"
-    )
-    dest = os.path.join(os.path.dirname(__file__), "..", "site", "js", "foods-data.js")
-    with open(dest, "w", encoding="utf-8") as f:
-        f.write(js)
-    print(f"Wrote {len(out)} foods to {os.path.normpath(dest)}")
+    core = []
+    for code, spec in CORE.items():
+        cat, tags = spec[0], spec[1]
+        suggest = spec[2] if len(spec) > 2 else True
+        row = by_code[code]
+        per = {k: v for (k, _), v in zip(FIELDS, row[2]) if v is not None}
+        core.append({"id": code, "he": row[1], "cat": cat, "tags": tags, "suggest": suggest, "units": row[3], "per100g": per})
+    with open(os.path.join(root, "js", "core-foods.js"), "w", encoding="utf-8") as fh:
+        fh.write("// AUTO-GENERATED by tools/build_foods.py — do not edit by hand.\n")
+        fh.write("// Source: Israel Ministry of Health, Tzameret. Values per 100 g. Tags checked by hand.\n")
+        fh.write("export const CORE_FOODS = " + json.dumps(core, ensure_ascii=False) + ";\n")
+    print(f"foods.json: {len(out)} foods; core-foods.js: {len(core)} foods")
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main()

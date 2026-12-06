@@ -2,30 +2,33 @@
 <html lang="he" dir="rtl">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>מאזן — מעקב תזונה</title>
-  <meta name="description" content="מעקב יומי אחרי חלבון, פחמימות, שומן, סיבים, ויטמינים ומינרלים — לפי הגוף והמטרות שלך.">
-  <link rel="stylesheet" href="css/style.css">
+  <meta name="description" content="מעקב יומי אחרי חלבון, פחמימות, שומן, סיבים, ויטמינים ומינרלים — לפי הגוף והמטרות שלך. מבוסס על מאגר התזונה הלאומי של משרד הבריאות.">
+  <meta name="theme-color" content="#f4f5f7">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="מאזן">
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="modulepreload" href="/js/core-foods.js">
 </head>
 <body>
   <header class="topbar" id="topbar" hidden>
     <div class="brand"><span class="brand-mark" aria-hidden="true"></span>מאזן</div>
     <nav class="nav">
       <a href="#today" data-nav="today">היום</a>
-      <a href="#profile" data-nav="profile">הפרופיל שלי</a>
+      <a href="#history" data-nav="history">היסטוריה</a>
+      <a href="#profile" data-nav="profile">פרופיל</a>
       <a href="#sources" data-nav="sources">מקורות</a>
     </nav>
     <button class="btn-link" id="logout">יציאה</button>
   </header>
 
-  <main id="app" class="app"></main>
+  <main id="app" class="app"><div class="loading">טוען…</div></main>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-
-  <script src="js/foods-data.js"></script>
-  <script src="js/nutrition.js"></script>
-  <script src="js/store.js"></script>
-  <script src="js/wheel.js"></script>
-  <script src="js/app.js"></script>
+  <script type="module" src="/js/app.js"></script>
 </body>
 </html>
