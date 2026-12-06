@@ -131,3 +131,34 @@ test("account deletion requires the password and removes everything", async () =
 test("reminder job runs without push keys configured", async () => {
   assert.equal(await runReminders(), 0);
 });
+
+test("password change: needs the current password, keeps this device, signs out the others", async () => {
+  const a = client(), b = client();
+  await a("POST", "auth/signup", { name: "ש", email: "pw@example.com", password: "oldpassword" });
+  assert.equal((await b("POST", "auth/login", { email: "pw@example.com", password: "oldpassword" })).status, 200);
+  assert.equal((await a("POST", "auth/password", { current: "nope-nope", next: "newpassword" })).status, 403);
+  assert.equal((await a("POST", "auth/password", { current: "oldpassword", next: "short" })).status, 400);
+  assert.equal((await a("POST", "auth/password", { current: "oldpassword", next: "newpassword" })).status, 200);
+  assert.equal((await a("GET", "me")).status, 200, "this device stays signed in");
+  assert.equal((await b("GET", "me")).status, 401, "other devices are signed out");
+  assert.equal((await client()("POST", "auth/login", { email: "pw@example.com", password: "oldpassword" })).status, 401);
+  assert.equal((await client()("POST", "auth/login", { email: "pw@example.com", password: "newpassword" })).status, 200);
+});
+
+test("unknown email takes about as long as a wrong password", async () => {
+  await client()("POST", "auth/signup", { name: "ט", email: "timing@example.com", password: "12345678" });
+  const time = async (email) => {
+    const t = performance.now();
+    await client()("POST", "auth/login", { email, password: "wrongpass1" });
+    return performance.now() - t;
+  };
+  await time("nobody0@example.com"); // warm-up (builds the dummy hash once)
+  let known = 0, unknown = 0;
+  for (let i = 0; i < 4; i++) { known += await time("timing@example.com"); unknown += await time(`nobody${i}@example.com`); }
+  assert.ok(unknown > known * 0.5, `unknown ${unknown.toFixed(0)}ms vs known ${known.toFixed(0)}ms`);
+});
+
+test("a malformed Origin header is refused, not a crash", async () => {
+  const r = await client()("POST", "auth/login", { email: "x@example.com", password: "12345678" }, { origin: "null" });
+  assert.equal(r.status, 403);
+});

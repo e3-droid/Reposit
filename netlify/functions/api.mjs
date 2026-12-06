@@ -5,7 +5,7 @@
  */
 import { store } from "../lib/db.mjs";
 import {
-  sha256, randomId, hashPassword, verifyPassword, createSession, getSessionUid, deleteSession,
+  sha256, randomId, hashPassword, verifyPassword, createSession, getSession, deleteSession,
   sessionCookie, readCookie, rateLimit, clearRateLimit,
 } from "../lib/auth.mjs";
 import { NUTRITION as N } from "../../site/js/nutrition.js";
@@ -127,7 +127,9 @@ async function handle(req, context) {
 
   if (method !== "GET") {
     const origin = req.headers.get("origin");
-    if (origin && new URL(origin).host !== url.host) fail(403, "בקשה ממקור לא מורשה");
+    let host = null;
+    try { host = origin && new URL(origin).host; } catch { /* "null" or garbage */ }
+    if (origin && host !== url.host) fail(403, "בקשה ממקור לא מורשה");
     if (method !== "DELETE" && !(req.headers.get("content-type") || "").includes("application/json")) fail(415, "נדרש JSON");
   }
   const body = method === "GET" || method === "DELETE" ? {} : await req.json().catch(() => fail(400, "JSON לא תקין"));
@@ -156,15 +158,16 @@ async function handle(req, context) {
 
   if (route === "auth/login" && method === "POST") {
     const email = String(body.email || "").trim().toLowerCase();
-    const password = String(body.password || "");
+    const password = String(body.password || "").slice(0, 200);
     const rlKey = "login/" + sha256(email);
     if (!(await rateLimit(rlKey, 10, 15 * 60e3))) fail(429, "יותר מדי ניסיונות כניסה. נסו שוב בעוד 15 דקות.");
     const users = await store("users");
     const idx = isEmail(email) && (await users.get("email/" + sha256(email)));
     const user = idx && (await users.get("u/" + idx.uid));
-    if (!user || !verifyPassword(password, user.pw)) fail(401, "אימייל או סיסמה שגויים");
+    // verifyPassword runs scrypt even with no user, so response time doesn't reveal which emails exist
+    if (!verifyPassword(password, user && user.pw) || !user) fail(401, "אימייל או סיסמה שגויים");
     await clearRateLimit(rlKey);
-    const token = await createSession(user.uid);
+    const token = await createSession(user.uid, user.sessionVer || 0);
     return json(publicUser(user), 200, { "set-cookie": sessionCookie(token, secure) });
   }
 
@@ -176,9 +179,11 @@ async function handle(req, context) {
   if (route === "push/key" && method === "GET") return json({ key: vapidPublicKey() });
 
   // --- authenticated routes ---
-  const uid = await getSessionUid(readCookie(req, "sid"));
-  if (!uid) fail(401, "נדרשת התחברות");
+  const sess = await getSession(readCookie(req, "sid"));
+  if (!sess) fail(401, "נדרשת התחברות");
+  const uid = sess.uid;
   const user = await loadUser(uid);
+  if ((sess.ver || 0) !== (user.sessionVer || 0)) fail(401, "נדרשת התחברות");
 
   if (route === "me" && method === "GET") return json(publicUser(user));
 
@@ -188,7 +193,7 @@ async function handle(req, context) {
     if (body.settings !== undefined) user.settings = cleanSettings(body.settings, user.settings);
     if (body.recent !== undefined) {
       if (!Array.isArray(body.recent)) fail(400, "רשימה לא תקינה");
-      user.recent = body.recent.slice(0, 20).map((r) => ({
+      user.recent = body.recent.slice(0, 20).filter((r) => r && typeof r === "object").map((r) => ({
         foodId: typeof r.foodId === "number" ? r.foodId : str(String(r.foodId), 40, "מזון"),
         grams: numIn(r.grams, 0.1, 10000, "כמות"),
         ...(r.unit ? { unit: str(r.unit, 60, "יחידה"), qty: numIn(r.qty, 0.01, 1000, "כמות") } : {}),
@@ -199,9 +204,25 @@ async function handle(req, context) {
     return json(publicUser(user));
   }
 
+  if (route === "auth/password" && method === "POST") {
+    // Change password. Signs out every other device by bumping sessionVer; this device gets a fresh session.
+    if (!(await rateLimit("pw/" + uid, 10, 15 * 60e3))) fail(429, "יותר מדי ניסיונות. נסו שוב בעוד 15 דקות.");
+    if (!verifyPassword(String(body.current || "").slice(0, 200), user.pw)) fail(403, "הסיסמה הנוכחית שגויה");
+    const next = String(body.next || "");
+    if (next.length < 8 || next.length > 200) fail(400, "סיסמה של 8 תווים לפחות");
+    user.pw = hashPassword(next);
+    user.sessionVer = (user.sessionVer || 0) + 1;
+    await saveUser(user);
+    await deleteSession(readCookie(req, "sid"));
+    await clearRateLimit("pw/" + uid);
+    const token = await createSession(uid, user.sessionVer);
+    return json({ ok: true }, 200, { "set-cookie": sessionCookie(token, secure) });
+  }
+
   if (route === "me" && method === "DELETE") {
     // Permanently delete the account and all its data. Requires the password.
-    const pwd = req.headers.get("x-confirm-password") || "";
+    if (!(await rateLimit("pw/" + uid, 10, 15 * 60e3))) fail(429, "יותר מדי ניסיונות. נסו שוב בעוד 15 דקות.");
+    const pwd = (req.headers.get("x-confirm-password") || "").slice(0, 200);
     if (!verifyPassword(pwd, user.pw)) fail(403, "סיסמה שגויה");
     const logs = await store("logs");
     for (const b of (await logs.list({ prefix: uid + "/" })).blobs) await logs.delete(b.key);

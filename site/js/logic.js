@@ -45,7 +45,7 @@ export function suggestions(profile, T, S, coreFoods, max = 3) {
       .sort((a, b) => b.score - a.score);
     for (const { f } of ranked) {
       let grams = (g.left / f.per100g[g.key]) * 100;
-      grams = Math.min(grams, MAX_PORTION[f.cat] || 200, (kcalLeft / f.per100g.kcal) * 100);
+      grams = Math.min(grams, f.max || MAX_PORTION[f.cat] || 200, (kcalLeft / f.per100g.kcal) * 100);
       const step = grams < 60 ? 5 : 10;
       grams = Math.round(grams / step) * step;
       if (grams < 15) continue;
@@ -62,7 +62,7 @@ export function suggestions(profile, T, S, coreFoods, max = 3) {
         .sort((a, b) => b.score - a.score)[0];
       if (best) {
         const f = best.f;
-        let grams = Math.min(MAX_PORTION[f.cat] || 200, (kcalLeft / f.per100g.kcal) * 100, 150);
+        let grams = Math.min(f.max || MAX_PORTION[f.cat] || 200, (kcalLeft / f.per100g.kcal) * 100, 150);
         grams = Math.round(grams / 10) * 10;
         if (grams >= 15) out.push({ f, grams, n: N.scaleFood(f, grams), micro: low.m, liked: likes.has(f.id) });
       }

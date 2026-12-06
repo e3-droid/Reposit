@@ -74,6 +74,21 @@ function route() {
   ({ today: renderToday, history: renderHistory, profile: renderProfile, sources: renderSources })[view]();
 }
 window.addEventListener("hashchange", route);
+
+// If the app stays open past midnight, "today" moves on: follow it when the user was looking at today.
+let lastToday = todayStr();
+function checkDayRollover() {
+  const now = todayStr();
+  if (now === lastToday || mealDraft.length) return; // don't yank the screen while a meal is half-built
+  const wasOnToday = day === lastToday;
+  lastToday = now;
+  mealType = guessMeal();
+  if (!wasOnToday) return;
+  day = now;
+  if (user && user.profile && (location.hash.replace("#", "") || "today") === "today") route();
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) checkDayRollover(); });
+setInterval(checkDayRollover, 60e3);
 $("#logout").addEventListener("click", async () => {
   try { await api("POST", "auth/logout", {}); } catch { /* ignore */ }
   user = null; logCache.clear(); location.hash = ""; route();
@@ -701,9 +716,20 @@ function renderProfile() {
           </div>
         </div>
         <div class="card">
+          <div class="card-head"><h2>שינוי סיסמה</h2></div>
+          <form id="pwForm" class="stack-form" novalidate>
+            <input type="text" name="username" autocomplete="username" value="${esc(user.email)}" hidden>
+            <label class="field">סיסמה נוכחית<input type="password" name="current" autocomplete="current-password" dir="ltr" required></label>
+            <label class="field">סיסמה חדשה (8 תווים לפחות)<input type="password" name="next" autocomplete="new-password" minlength="8" dir="ltr" required></label>
+            <button class="btn">שמירת הסיסמה</button>
+            <p class="muted small">שינוי הסיסמה מנתק את כל המכשירים האחרים.</p>
+          </form>
+          <div class="error" id="pwErr"></div>
+        </div>
+        <div class="card">
           <div class="card-head"><h2>מחיקת החשבון</h2></div>
           <p class="muted" style="margin-bottom:12px">מוחק לצמיתות את החשבון, היומן, השקילות והמוצרים שלך. אי אפשר לשחזר.</p>
-          <form id="delForm" class="weigh-row" novalidate>
+          <form id="delForm" class="stack-form" novalidate>
             <label class="field">סיסמה לאישור<input type="password" name="pw" autocomplete="current-password" dir="ltr"></label>
             <button class="btn danger">מחיקה לצמיתות</button>
           </form>
@@ -725,6 +751,15 @@ function renderProfile() {
   });
   if (off) off.addEventListener("click", async () => {
     try { user.settings = (await api("PATCH", "me", { settings: { notify: false } })).settings; renderProfile(); } catch (e) { handleError(e); }
+  });
+  $("#pwForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target), current = String(f.get("current") || ""), next = String(f.get("next") || "");
+    $("#pwErr").textContent = "";
+    if (!current) return ($("#pwErr").textContent = "נא להזין את הסיסמה הנוכחית");
+    if (next.length < 8) return ($("#pwErr").textContent = "הסיסמה החדשה צריכה 8 תווים לפחות");
+    try { await api("POST", "auth/password", { current, next }); e.target.reset(); toast("הסיסמה עודכנה"); }
+    catch (err) { if (err.status === 401) handleError(err); else $("#pwErr").textContent = err.message; }
   });
   $("#delForm").addEventListener("submit", async (e) => {
     e.preventDefault();

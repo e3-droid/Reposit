@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { NUTRITION as N } from "../site/js/nutrition.js";
-import { suggestions, sumEntries, reminderText } from "../site/js/logic.js";
+import { suggestions, sumEntries, reminderText, MAX_PORTION } from "../site/js/logic.js";
 import { CORE_FOODS } from "../site/js/core-foods.js";
 
 test("Mifflin-St Jeor matches the published equation", () => {
@@ -66,4 +66,17 @@ test("allergen hints flag likely allergens by name, with known exceptions", asyn
   assert.deepEqual(allergyHints({ he: "לחם לבן, ללא גלוטן" }, ["gluten"]), []);
   assert.deepEqual(allergyHints({ he: "משקה סויה" }, ["milk"]), []);
   assert.deepEqual(allergyHints({ he: "ביצה קשה", core: true, tags: ["egg", "animal"] }, ["egg"]), ["ביצים"]);
+});
+
+test("suggestions never exceed a food's realistic portion (e.g. one scoop of protein powder)", () => {
+  for (const diet of Object.keys(N.DIETS)) for (const goal of Object.keys(N.GOALS)) {
+    const p = { sex: "female", age: 41, weight: 68, height: 162, activity: "light", goal, diet, allergies: [], likes: [8547, 8712] };
+    const T = N.calcTargets(p);
+    for (const s of suggestions(p, T, sumEntries([]), CORE_FOODS, 3)) {
+      if (s.f.max) assert.ok(s.grams <= s.f.max, `${s.grams} g ${s.f.he} > ${s.f.max}`);
+      if (MAX_PORTION[s.f.cat]) assert.ok(s.grams <= MAX_PORTION[s.f.cat], `${s.grams} g ${s.f.he}`);
+      assert.ok(s.grams <= 300, `${s.grams} g ${s.f.he}`);
+    }
+  }
+  assert.equal(CORE_FOODS.find((f) => f.id === 8547).max, 30);
 });

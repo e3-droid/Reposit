@@ -13,27 +13,32 @@ export function hashPassword(password) {
   return { salt, hash, alg: "scrypt-16384-8-1" };
 }
 
+// Used when the account doesn't exist, so an unknown email costs the same scrypt work as a wrong password.
+let DUMMY = null;
+
 export function verifyPassword(password, pw) {
-  if (!pw) return false;
-  const a = crypto.scryptSync(password, pw.salt, 64, SCRYPT);
+  const real = !!pw;
+  if (!real) pw = DUMMY || (DUMMY = hashPassword(crypto.randomBytes(16).toString("hex")));
+  const a = crypto.scryptSync(String(password), pw.salt, 64, SCRYPT);
   const b = Buffer.from(pw.hash, "base64");
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
+  return real && a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-export async function createSession(uid) {
+/** ver = the user's sessionVer at login; bumping it (password change) invalidates every older session. */
+export async function createSession(uid, ver = 0) {
   const token = crypto.randomBytes(32).toString("base64url");
   const sessions = await store("sessions");
-  await sessions.setJSON(sha256(token), { uid, exp: Date.now() + SESSION_DAYS * 864e5 });
+  await sessions.setJSON(sha256(token), { uid, ver, exp: Date.now() + SESSION_DAYS * 864e5 });
   return token;
 }
 
-export async function getSessionUid(token) {
-  if (!token) return null;
+export async function getSession(token) {
+  if (!token || token.length > 100) return null;
   const sessions = await store("sessions");
   const s = await sessions.get(sha256(token));
   if (!s) return null;
   if (s.exp < Date.now()) { await sessions.delete(sha256(token)); return null; }
-  return s.uid;
+  return s;
 }
 
 export async function deleteSession(token) {

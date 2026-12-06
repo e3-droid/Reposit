@@ -12,7 +12,7 @@
   --card: #ffffff;
   --ink: #16181d;
   --ink-2: #4b5160;
-  --ink-3: #8a909c;
+  --ink-3: #666d7a; /* ≥4.5:1 on white and on --bg (WCAG AA) */
   --line: #e6e8ec;
   --protein: #2f6fed;
   --carbs: #f28c28;
@@ -214,7 +214,7 @@ input:focus, select:focus { outline: 2px solid var(--ink); outline-offset: -1px;
 .sugg { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .sugg:last-child { border-bottom: 0; }
 .sugg .why { font-size: 12px; color: var(--ink-3); }
-.tag { display: inline-block; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: #eef2ff; color: var(--protein); margin-inline-start: 6px; }
+.tag { display: inline-block; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: #eef2ff; color: #2459c9; margin-inline-start: 6px; }
 
 /* ---------- profile ---------- */
 .kv { display: grid; grid-template-columns: 1fr auto; gap: 8px 16px; font-size: 14px; }
@@ -302,3 +302,12 @@ input:focus, select:focus { outline: 2px solid var(--ink); outline-offset: -1px;
 }
 .tabs.compact button { white-space: nowrap; }
 .amount-warn { grid-column: 1 / -1; margin-top: 2px; }
+
+/* v3 */
+.stack-form { display: flex; flex-direction: column; gap: 12px; align-items: stretch; }
+.stack-form .btn { align-self: flex-start; }
+.muted.small { font-size: 13px; }
+/* iOS Safari zooms into any focused field under 16px; keep phones at 16 */
+@media (max-width: 900px) and (hover: none) {
+  input[type=text], input[type=email], input[type=password], input[type=number], input[type=search], input[type=time], input[type=date], select { font-size: 16px; }
+}
