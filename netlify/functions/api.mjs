@@ -77,7 +77,7 @@ function cleanEntry(e) {
   const out = {
     id: typeof e.id === "string" && /^[\w-]{1,40}$/.test(e.id) ? e.id : randomId(8),
     meal: MEALS.includes(e.meal) ? e.meal : "snack",
-    type: ["food", "quick", "custom"].includes(e.type) ? e.type : "quick",
+    type: ["food", "quick", "custom", "recipe"].includes(e.type) ? e.type : "quick",
     name: str(e.name, 160, "שם"),
     n: cleanNutrients(e.n),
   };
@@ -86,6 +86,11 @@ function cleanEntry(e) {
   if (e.unit !== undefined) {
     out.unit = str(e.unit, 60, "יחידה");
     out.qty = numIn(e.qty, 0.01, 1000, "כמות יחידות");
+  }
+  // A mixed item (e.g. a shake): its ingredients, for display. Nutrients are already summed in n.
+  if (e.parts !== undefined) {
+    if (!Array.isArray(e.parts) || e.parts.length > 20) fail(400, "רכיבים לא תקינים");
+    out.parts = e.parts.map((p) => ({ name: str(p && p.name, 100, "רכיב"), grams: Math.round(numIn(p.grams, 0.1, 5000, "כמות רכיב") * 10) / 10 }));
   }
   return out;
 }
@@ -98,6 +103,34 @@ function cleanSettings(s, prev) {
     try { new Intl.DateTimeFormat("en", { timeZone: s.tz }); out.tz = s.tz; } catch { fail(400, "אזור זמן לא תקין"); }
   }
   return out;
+}
+
+/*
+ * A person's own food: a product copied from a label, "my protein powder", or a dish (recipe).
+ * For a dish, per100g is computed by the client from the ingredients and the finished weight;
+ * the ingredients (with their nutrients) are stored so the dish can be edited later.
+ */
+function cleanCustomFood(body, id) {
+  const food = {
+    id,
+    he: str(body.name, 100, "שם"),
+    per100g: cleanNutrients(body.per100g),
+    units: Array.isArray(body.units) ? body.units.slice(0, 5).map((u) => [str(u[0], 40, "יחידה"), numIn(u[1], 0.1, 5000, "משקל יחידה")]) : [],
+  };
+  if (body.kind === "powder") food.kind = "powder";
+  if (body.kind === "recipe") {
+    food.kind = "recipe";
+    if (!Array.isArray(body.ingredients) || !body.ingredients.length || body.ingredients.length > 60) fail(400, "רכיבים לא תקינים");
+    food.ingredients = body.ingredients.map((x) => {
+      if (!x || typeof x !== "object") fail(400, "רכיב לא תקין");
+      const out = { name: str(x.name, 160, "רכיב"), grams: Math.round(numIn(x.grams, 0.1, 100000, "כמות רכיב") * 10) / 10, n: cleanNutrients(x.n) };
+      if (x.foodId !== undefined) out.foodId = typeof x.foodId === "number" ? x.foodId : str(String(x.foodId), 40, "מזון");
+      if (x.unit !== undefined) { out.unit = str(x.unit, 60, "יחידה"); out.qty = numIn(x.qty, 0.01, 1000, "כמות יחידות"); }
+      return out;
+    });
+    food.totalGrams = Math.round(numIn(body.totalGrams, 1, 200000, "משקל המנה") * 10) / 10;
+  }
+  return food;
 }
 
 function publicUser(u) {
@@ -294,20 +327,24 @@ async function handle(req, context) {
   if (route === "foods" && method === "POST") {
     user.customFoods = user.customFoods || [];
     if (user.customFoods.length >= 300) fail(400, "הגעת למקסימום מזונות אישיים");
-    const food = {
-      id: "c_" + randomId(6),
-      he: str(body.name, 100, "שם"),
-      per100g: cleanNutrients(body.per100g),
-      units: Array.isArray(body.units) ? body.units.slice(0, 5).map((u) => [str(u[0], 40, "יחידה"), numIn(u[1], 0.1, 5000, "משקל יחידה")]) : [],
-    };
+    const food = cleanCustomFood(body, "c_" + randomId(6));
     user.customFoods.push(food);
     await saveUser(user);
     return json(food, 201);
   }
-  if ((m = route.match(/^foods\/(c_[\w-]+)$/)) && method === "DELETE") {
-    user.customFoods = (user.customFoods || []).filter((f) => f.id !== m[1]);
-    await saveUser(user);
-    return json({ ok: true });
+  if ((m = route.match(/^foods\/(c_[\w-]+)$/))) {
+    if (method === "DELETE") {
+      user.customFoods = (user.customFoods || []).filter((f) => f.id !== m[1]);
+      await saveUser(user);
+      return json({ ok: true });
+    }
+    if (method === "PUT") { // edit in place (keeps the id, so recent foods keep working)
+      const i = (user.customFoods || []).findIndex((f) => f.id === m[1]);
+      if (i < 0) fail(404, "לא נמצא");
+      user.customFoods[i] = cleanCustomFood(body, m[1]);
+      await saveUser(user);
+      return json(user.customFoods[i]);
+    }
   }
 
   if (route === "push/subscribe" && method === "POST") {

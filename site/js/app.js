@@ -1,10 +1,11 @@
 import { api } from "./api.js";
 import { NUTRITION as N } from "./nutrition.js";
-import { sumEntries, microAvg, gaps, suggestions } from "./logic.js";
+import { sumEntries, microAvg, gaps, suggestions, NUTRIENT_KEYS } from "./logic.js";
 import { CORE_FOODS } from "./core-foods.js";
 import { loadFullDb, fullDbReady, searchFoods, getFood, scale, setCustomFoods, getCustomFoods, foodWarnings } from "./foods.js";
 import { renderWheel } from "./wheel.js";
 import { barChart, lineChart } from "./charts.js";
+import { QUICK_GROUPS, SHAKE_ITEMS, POWDER } from "./quick-foods.js";
 
 const app = document.getElementById("app");
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -26,6 +27,11 @@ let mealType = guessMeal();
 let addMode = "food";
 let onbStep = 0, onbData = null;
 let historyDays = 14;
+let quickGroup = "protein";
+let shakeDraft = [];   // [{ id, label, unitName, qty }]
+let customMode = "recipe"; // "recipe" (my dish) | "label" (product from a label)
+let recipeDraft = null;    // { id?, name, items: [entry], total: number|null, unitName, unitGrams }
+let editing = null;    // { meal, ids:Set, date } while a saved meal is being edited
 
 function todayStr(d = new Date()) {
   const z = (n) => String(n).padStart(2, "0");
@@ -366,8 +372,22 @@ async function renderToday() {
     vitPct: vit, centerBig: fmt(S.kcal), centerSmall: `מתוך ${fmt(T.kcal)} קק"ל`,
     label: `התקדמות: ${r0(S.protein)} מתוך ${T.protein} גרם חלבון, ${r0(S.carbs)} מתוך ${T.carbs} גרם פחמימות, ${r0(S.fat)} מתוך ${T.fat} גרם שומן`,
   });
-  $("#prevDay").addEventListener("click", () => { day = shiftDay(day, -1); route(); });
-  $("#nextDay").addEventListener("click", () => { if (day < todayStr()) { day = shiftDay(day, 1); route(); } });
+  const leaveEdit = () => { if (editing) { editing = null; mealDraft = []; } };
+  $("#prevDay").addEventListener("click", () => { leaveEdit(); day = shiftDay(day, -1); route(); });
+  $("#nextDay").addEventListener("click", () => { if (day < todayStr()) { leaveEdit(); day = shiftDay(day, 1); route(); } });
+  $$("[data-editmeal]").forEach((b) => b.addEventListener("click", () => {
+    const meal = b.dataset.editmeal, list = entries.filter((e) => e.meal === meal);
+    if (mealDraft.length && !editing && !confirm("יש ארוחה שלא נשמרה. להחליף אותה בעריכה?")) return;
+    editing = { meal, ids: new Set(list.map((e) => e.id)), date: day };
+    mealDraft = list.map((e) => JSON.parse(JSON.stringify(e)));
+    mealType = meal; addMode = "food";
+    renderToday().then(() => $("#addCard").scrollIntoView({ behavior: "smooth", block: "start" }));
+  }));
+  $$("[data-delmeal]").forEach((b) => b.addEventListener("click", async () => {
+    const meal = b.dataset.delmeal;
+    if (!confirm(`למחוק את כל ה${MEALS[meal]} מהיומן?`)) return;
+    try { await saveEntries(day, entries.filter((e) => e.meal !== meal)); if (editing && editing.meal === meal) { editing = null; mealDraft = []; } toast("הארוחה נמחקה"); route(); } catch { /* handled */ }
+  }));
   $$("[data-del]").forEach((b) => b.addEventListener("click", async () => {
     try { await saveEntries(day, entries.filter((e) => e.id !== b.dataset.del)); route(); } catch { /* handled */ }
   }));
@@ -397,13 +417,38 @@ function renderLog(entries) {
     const list = entries.filter((e) => e.meal === k);
     if (!list.length) return "";
     const kc = list.reduce((a, e) => a + e.n.kcal, 0);
-    return `<div class="log-meal"><h3><span>${label}</span><span class="num">${fmt(kc)} קק"ל</span></h3>
+    const isEditing = editing && editing.date === day && editing.meal === k;
+    return `<div class="log-meal ${isEditing ? "editing" : ""}"><h3><span>${label}${isEditing ? ` <span class="tag">בעריכה</span>` : ""}</span>
+        <span class="meal-actions"><span class="num">${fmt(kc)} קק"ל</span>${isEditing ? "" : `<button class="btn-link small" data-editmeal="${k}">עריכה</button><button class="btn-link small danger-link" data-delmeal="${k}">מחיקה</button>`}</span></h3>
       ${list.map((e) => `<div class="log-entry">
-        <span>${esc(e.name)} <span class="subtle num">${esc(amountText(e))}</span></span>
+        <span>${esc(e.name)} <span class="subtle num">${esc(amountText(e))}</span>${e.parts ? `<br><span class="subtle small-print">${e.parts.map((p) => `${esc(p.name)} ${r0(p.grams)} ג׳`).join(" · ")}</span>` : ""}</span>
         <span class="subtle num">ח ${r0(e.n.protein || 0)} · פ ${r0(e.n.carbs || 0)} · ש ${r0(e.n.fat || 0)}</span>
-        <button class="icon-btn" data-del="${esc(e.id)}" aria-label="מחיקה">×</button>
+        ${isEditing ? "<span></span>" : `<button class="icon-btn" data-del="${esc(e.id)}" aria-label="מחיקה">×</button>`}
       </div>`).join("")}</div>`;
   }).join("");
+}
+
+// Change the amount of a drafted item: nutrients (and a shake's parts) scale with grams.
+function rescaleEntry(e, newGrams) {
+  const f = newGrams / e.grams;
+  if (!(f > 0) || !Number.isFinite(f)) return;
+  for (const k in e.n) e.n[k] *= f;
+  if (e.parts) e.parts.forEach((p) => (p.grams = r1(p.grams * f)));
+  if (e.unit) e.qty = r1(e.qty * f * 100) / 100;
+  e.grams = r1(newGrams);
+}
+const myPowder = () => getCustomFoods().find((f) => f.kind === "powder") || null;
+const quickFood = (id) => (id === POWDER ? myPowder() : getFood(id));
+// The fixed groups, plus "mine" (dishes and products the person created), first when there are any.
+function quickGroups() {
+  const mine = getCustomFoods().filter((f) => f.kind !== "powder");
+  if (!mine.length) return QUICK_GROUPS;
+  return [{ key: "mine", he: "שלי", items: mine.map((f) => [f.id, f.he, f.units && f.units[0] ? f.units[0][0] : null, f.units && f.units[0] ? 1 : 100]) }, ...QUICK_GROUPS];
+}
+function quickAllowed(id) {
+  if (id === POWDER || (typeof id === "string" && id.startsWith("c_"))) return true;
+  const f = getFood(id), p = user.profile;
+  return !!f && N.foodAllowed(f, N.excludedTags(p), new Set(p.avoidFoods || []));
 }
 
 // ---------- add food card ----------
@@ -415,11 +460,12 @@ function renderAddCard(entries) {
   const card = $("#addCard");
   const totals = sumEntries(mealDraft);
   const tabs = `
-    <div class="card-head"><h2>הוספת אוכל</h2></div>
+    <div class="card-head"><h2>${editing ? `עריכת ${MEALS[editing.meal]}` : "הוספת אוכל"}</h2>${editing ? `<button class="btn-link" id="cancelEdit">ביטול העריכה</button>` : ""}</div>
     <div class="tabs">
       <button data-add="food" class="${addMode === "food" ? "on" : ""}">מה אכלתי</button>
-      <button data-add="quick" class="${addMode === "quick" ? "on" : ""}">הוספה מהירה</button>
-      <button data-add="custom" class="${addMode === "custom" ? "on" : ""}">מזון חדש</button>
+      <button data-add="shake" class="${addMode === "shake" ? "on" : ""}">שייק</button>
+      <button data-add="quick" class="${addMode === "quick" ? "on" : ""}">גרמים ישר</button>
+      <button data-add="custom" class="${addMode === "custom" ? "on" : ""}">משלי</button>
     </div>
     ${addMode !== "custom" ? `<div class="meal-select">${Object.entries(MEALS).map(([k, l]) => `<button class="chip ${mealType === k ? "on" : ""}" data-meal="${k}">${l}</button>`).join("")}</div>` : ""}`;
 
@@ -427,26 +473,98 @@ function renderAddCard(entries) {
     card.innerHTML = tabs + `
       <label class="field">מזון<div class="search-wrap"><input type="search" id="foodSearch" placeholder="חיפוש: קוטג', חזה עוף, פיתה, במבה…" autocomplete="off"><div class="results" id="results" hidden></div></div></label>
       <div id="amountRow" class="amount-row" hidden></div>
+      <div class="quick-panel">
+        <div class="section-label small">מזונות בסיסיים</div>
+        <div class="tabs compact qtabs">${quickGroups().map((g) => `<button data-qgroup="${g.key}" class="${quickGroup === g.key ? "on" : ""}">${g.he}</button>`).join("")}</div>
+        <div class="chips">${(quickGroups().find((g) => g.key === quickGroup) || quickGroups()[0]).items.filter(([id]) => quickAllowed(id)).map(([id, label]) => `<button type="button" class="chip" data-quick="${esc(id)}">${esc(label)}</button>`).join("")}</div>
+      </div>
       <div id="recentRow"></div>
       ${mealDraft.length ? `
         <div class="meal-items">${mealDraft.map((e, i) => `<div class="meal-item">
-          <span>${esc(e.name)} <span class="subtle num">${esc(amountText(e))}</span></span>
-          <span class="macro-mini num">${macroLine(e.n)}</span>
-          <button class="icon-btn" data-rm="${i}" aria-label="הסרה">×</button></div>`).join("")}</div>
+          <span>${esc(e.name)}${e.parts ? `<br><span class="subtle small-print">${e.parts.map((p) => esc(p.name)).join(" · ")}</span>` : ""}</span>
+          ${e.grams ? `<label class="mini-qty"><input type="number" inputmode="decimal" min="0" step="any" data-qty="${i}" value="${e.unit ? r1(e.qty) : r0(e.grams)}" aria-label="כמות"><span>${esc(e.unit || "ג׳")}</span></label>` : `<span></span>`}
+          <button class="icon-btn" data-rm="${i}" aria-label="הסרה">×</button>
+          <span class="macro-mini num">${macroLine(e.n)}</span></div>`).join("")}</div>
         <div class="totals num"><span class="t-k">סה"כ <b>${fmt(totals.kcal)}</b> קק"ל</span><span class="t-p">חלבון <b>${r1(totals.protein)}</b> ג׳</span><span class="t-c">פחמימות <b>${r1(totals.carbs)}</b> ג׳</span><span class="t-f">שומן <b>${r1(totals.fat)}</b> ג׳</span><span>סיבים <b>${r1(totals.fiber)}</b> ג׳</span></div>
-        <button class="btn" id="saveMeal" style="width:100%">שמירת ${MEALS[mealType]} ביומן</button>`
-      : `<p class="subtle" style="margin-top:12px">אפשר להוסיף כמה מזונות לאותה ארוחה, בגרמים או ביחידות (פרוסה, כוס, יחידה…). מאגר משרד הבריאות, כ-4,500 מזונות.</p>`}`;
+        <button class="btn" id="saveMeal" style="width:100%">${editing ? "שמירת השינויים" : `שמירת ${MEALS[mealType]} ביומן`}</button>`
+      : editing
+        ? `<p class="subtle" style="margin-top:12px">הסרת את כל מה שהיה בארוחה. אפשר להוסיף משהו אחר, או:</p><button class="btn danger" id="saveMeal" style="width:100%">מחיקת הארוחה</button>`
+        : `<p class="subtle" style="margin-top:12px">אפשר להוסיף כמה מזונות לאותה ארוחה, בגרמים או ביחידות (פרוסה, כוס, יחידה…). מאגר משרד הבריאות, כ-4,500 מזונות.</p>`}`;
     bindCommon(card, entries);
     bindSearch(card, entries);
     renderRecent();
     const save = $("#saveMeal");
     if (save) save.addEventListener("click", async () => {
       const add = mealDraft.map((e) => ({ ...e, meal: mealType }));
+      const keep = editing ? entries.filter((e) => !editing.ids.has(e.id)) : entries;
       save.disabled = true;
-      try { await saveEntries(day, entries.concat(add)); rememberRecent(add); mealDraft = []; toast("הארוחה נשמרה"); route(); }
-      catch { save.disabled = false; }
+      try {
+        await saveEntries(day, keep.concat(add)); rememberRecent(add.filter((e) => !editing || !editing.ids.has(e.id)));
+        toast(editing ? (add.length ? "השינויים נשמרו" : "הארוחה נמחקה") : "הארוחה נשמרה");
+        mealDraft = []; editing = null; route();
+      } catch { save.disabled = false; }
     });
     $$("[data-rm]", card).forEach((b) => b.addEventListener("click", () => { mealDraft.splice(+b.dataset.rm, 1); renderAddCard(entries); }));
+    $$("[data-qty]", card).forEach((inp) => inp.addEventListener("change", () => {
+      const e = mealDraft[+inp.dataset.qty], v = +inp.value;
+      if (!(v > 0) || v > 10000) { toast("כמות לא תקינה"); inp.value = e.unit ? r1(e.qty) : r0(e.grams); return; }
+      rescaleEntry(e, e.unit ? v * (e.grams / e.qty) : v);
+      renderAddCard(entries);
+    }));
+    $$("[data-qgroup]", card).forEach((b) => b.addEventListener("click", () => { quickGroup = b.dataset.qgroup; renderAddCard(entries); }));
+    $$("[data-quick]", card).forEach((b) => b.addEventListener("click", () => {
+      const raw = b.dataset.quick, id = raw === POWDER || raw.startsWith("c_") ? raw : +raw;
+      const item = quickGroups().flatMap((g) => g.items).find((x) => x[0] === id);
+      if (id === POWDER && !myPowder()) return powderForm($("#amountRow"), () => renderAddCard(entries));
+      openAmount(quickFood(id), { unitName: item[2], qty: item[3], label: item[1], onAdd: (en) => { mealDraft.push(en); renderAddCard(entries); } });
+    }));
+    return;
+  }
+
+  if (addMode === "shake") {
+    const items = SHAKE_ITEMS.filter(([id]) => quickAllowed(id));
+    const rows = shakeDraft.map((r) => ({ ...r, f: quickFood(r.id) })).filter((r) => r.f);
+    const gramsOf = (r) => { const u = (r.f.units || []).find((x) => x[0] === r.unitName); return u ? r.qty * u[1] : r.qty; };
+    const tot = sumEntries(rows.map((r) => ({ n: scale(r.f, gramsOf(r)) })));
+    card.innerHTML = tabs + `
+      <p class="subtle" style="margin-bottom:10px">בוחרים מה נכנס לשייק ובאיזו כמות, והוא נרשם כפריט אחד עם כל הערכים.</p>
+      <div class="chips">${items.map(([id, label]) => `<button type="button" class="chip" data-shake="${id}">+ ${esc(label)}</button>`).join("")}</div>
+      <div id="amountRow" class="amount-row" hidden></div>
+      ${rows.length ? `<div class="meal-items">${rows.map((r, i) => {
+        const units = r.f.units || [];
+        return `<div class="meal-item">
+          <span>${esc(r.label)}${r.id === POWDER ? ` <button type="button" class="btn-link small" data-editpowder>שינוי הערכים</button>` : ""}</span>
+          <label class="mini-qty"><input type="number" inputmode="decimal" min="0" step="any" data-sqty="${i}" value="${r.qty}" aria-label="כמות"><select data-sunit="${i}" aria-label="יחידה"><option value="">ג׳</option>${units.map(([n, g]) => `<option value="${esc(n)}" ${n === r.unitName ? "selected" : ""}>${esc(n)} (${r1(g)} ג׳)</option>`).join("")}</select></label>
+          <button class="icon-btn" data-srm="${i}" aria-label="הסרה">×</button>
+          <span class="macro-mini num">${r0(gramsOf(r))} ג׳ · ${macroLine(scale(r.f, gramsOf(r)))}</span></div>`;
+      }).join("")}</div>
+      <div class="totals num"><span class="t-k">סה"כ <b>${fmt(tot.kcal)}</b> קק"ל</span><span class="t-p">חלבון <b>${r1(tot.protein)}</b> ג׳</span><span class="t-c">פחמימות <b>${r1(tot.carbs)}</b> ג׳</span><span class="t-f">שומן <b>${r1(tot.fat)}</b> ג׳</span><span>סיבים <b>${r1(tot.fiber)}</b> ג׳</span></div>
+      <label class="field" style="margin-bottom:12px">שם<input type="text" id="shakeName" maxlength="80" value="שייק חלבון"></label>
+      <button class="btn" id="shakeAdd" style="width:100%">הוספת השייק ל${MEALS[mealType]}</button>`
+      : `<p class="subtle" style="margin-top:12px">עוד לא נבחר כלום.</p>`}`;
+    bindCommon(card, entries);
+    $$("[data-shake]", card).forEach((b) => b.addEventListener("click", () => {
+      const id = b.dataset.shake === POWDER ? POWDER : +b.dataset.shake;
+      const [, label, unitName, qty] = SHAKE_ITEMS.find((x) => x[0] === id);
+      if (id === POWDER && !myPowder()) return powderForm($("#amountRow"), () => { shakeDraft.push({ id, label, unitName, qty }); renderAddCard(entries); });
+      shakeDraft.push({ id, label, unitName: (quickFood(id).units || []).some((u) => u[0] === unitName) ? unitName : null, qty: (quickFood(id).units || []).some((u) => u[0] === unitName) ? qty : (unitName ? 100 : qty) });
+      renderAddCard(entries);
+    }));
+    $$("[data-srm]", card).forEach((b) => b.addEventListener("click", () => { shakeDraft.splice(+b.dataset.srm, 1); renderAddCard(entries); }));
+    $$("[data-sqty]", card).forEach((inp) => inp.addEventListener("change", () => { const v = +inp.value; if (v > 0 && v <= 10000) shakeDraft[+inp.dataset.sqty].qty = v; renderAddCard(entries); }));
+    $$("[data-sunit]", card).forEach((sel) => sel.addEventListener("change", () => {
+      const r = shakeDraft[+sel.dataset.sunit]; r.unitName = sel.value || null; r.qty = sel.value ? 1 : 100; renderAddCard(entries);
+    }));
+    const ep = $("[data-editpowder]", card);
+    if (ep) ep.addEventListener("click", () => powderForm($("#amountRow"), () => renderAddCard(entries), myPowder()));
+    const addBtn = $("#shakeAdd");
+    if (addBtn) addBtn.addEventListener("click", () => {
+      const grams = rows.reduce((a, r) => a + gramsOf(r), 0);
+      if (!(grams > 0)) return toast("כמות לא תקינה");
+      mealDraft.push({ id: uid(), meal: mealType, type: "recipe", name: $("#shakeName").value.trim() || "שייק", grams: r1(grams), n: tot,
+        parts: rows.map((r) => ({ name: r.label, grams: r1(gramsOf(r)) })) });
+      shakeDraft = []; addMode = "food"; toast("השייק נוסף לארוחה — אפשר לשמור"); renderAddCard(entries);
+    });
     return;
   }
 
@@ -476,9 +594,14 @@ function renderAddCard(entries) {
     return;
   }
 
+  const subTabs = `<div class="tabs compact" style="margin-bottom:14px">
+      <button data-cmode="recipe" class="${customMode === "recipe" ? "on" : ""}">מנה משלי</button>
+      <button data-cmode="label" class="${customMode === "label" ? "on" : ""}">מוצר מהתווית</button></div>`;
+  if (customMode === "recipe") return renderRecipe(card, entries, tabs + subTabs);
+
   // custom food from a nutrition label
-  const mine = getCustomFoods();
-  card.innerHTML = tabs + `
+  const mine = getCustomFoods().filter((f) => f.kind !== "recipe");
+  card.innerHTML = tabs + subTabs + `
     <p class="subtle" style="margin-bottom:12px">מוצר שלא נמצא במאגר? מעתיקים מהתווית את הערכים ל-100 גרם, והוא יופיע בחיפוש מעכשיו.</p>
     <form id="customForm" novalidate>
       <label class="field" style="margin-bottom:12px">שם המוצר<input type="text" name="name" maxlength="100" required placeholder="למשל: חטיף חלבון X"></label>
@@ -527,6 +650,9 @@ function renderAddCard(entries) {
 }
 
 function bindCommon(card, entries) {
+  $$("[data-cmode]", card).forEach((b) => b.addEventListener("click", () => { customMode = b.dataset.cmode; renderAddCard(entries); }));
+  const ce = $("#cancelEdit", card);
+  if (ce) ce.addEventListener("click", () => { editing = null; mealDraft = []; route(); });
   $$("[data-add]", card).forEach((b) => b.addEventListener("click", () => { addMode = b.dataset.add; renderAddCard(entries); }));
   $$("[data-meal]", card).forEach((b) => b.addEventListener("click", () => { mealType = b.dataset.meal; renderAddCard(entries); }));
 }
@@ -545,7 +671,7 @@ function renderRecent() {
   }));
 }
 
-function bindSearch(card, entries) {
+function bindSearch(card, entries, onAdd) {
   const input = $("#foodSearch"), results = $("#results"), amountRow = $("#amountRow");
   let matches = [], hl = -1;
   const show = () => {
@@ -557,40 +683,13 @@ function bindSearch(card, entries) {
     results.innerHTML = matches.length
       ? matches.map((f, i) => `<button type="button" data-i="${i}"><span>${esc(f.he)}${f.custom ? ` <span class="tag">שלי</span>` : ""}</span><small class="num">${r0(f.per100g.kcal)} קק"ל · ${r1(f.per100g.protein || 0)} ח׳ ל-100 ג׳</small></button>`).join("")
         + (fullDbReady() ? "" : `<div class="empty small">טוען את המאגר המלא…</div>`)
-      : `<div class="empty">${fullDbReady() ? `לא נמצא. אפשר להוסיף אותו בלשונית "מזון חדש"` : "טוען את המאגר המלא…"}</div>`;
+      : `<div class="empty">${fullDbReady() ? `לא נמצא. אפשר להוסיף אותו בלשונית "משלי"` : "טוען את המאגר המלא…"}</div>`;
     results.hidden = false;
     $$("button", results).forEach((b) => b.addEventListener("mousedown", (e) => { e.preventDefault(); pick(matches[+b.dataset.i]); }));
   };
   const pick = (f) => {
     input.value = f.he; results.hidden = true;
-    const units = f.units || [];
-    amountRow.hidden = false;
-    amountRow.innerHTML = `
-      <label class="field">כמות<input type="number" inputmode="decimal" id="qty" min="0" step="any" value="100"></label>
-      <label class="field">יחידה<select id="unit"><option value="">גרם</option>${units.map(([n, g], i) => `<option value="${i}">${esc(n)} (${r1(g)} ג׳)</option>`).join("")}</select></label>
-      <button class="btn" id="addItem">הוספה</button>
-      <div class="amount-preview subtle num" id="preview"></div>
-      ${(() => {
-        const p = user.profile;
-        if ((p.avoidFoods || []).includes(f.id)) return `<div class="note warn amount-warn">⚠️ סימנת שאת/ה לא אוכל/ת את זה.</div>`;
-        const h = foodWarnings(f, p, N.excludedTags(p));
-        return h.length ? `<div class="note warn amount-warn">⚠️ ${f.core && !f.custom ? "לא מתאים לתזונה שבחרת" : "לפי שם המזון ייתכן שהוא מכיל"}: ${h.join(", ")}. כדאי לבדוק.</div>` : "";
-      })()}`;
-    const qty = $("#qty"), unit = $("#unit"), preview = $("#preview");
-    const grams = () => (unit.value === "" ? +qty.value : +qty.value * units[+unit.value][1]);
-    const upd = () => { const g = grams(); preview.textContent = g > 0 ? `= ${r0(g)} ג׳ · ${macroLine(scale(f, g))}` : ""; };
-    unit.addEventListener("change", () => { qty.value = unit.value === "" ? 100 : 1; upd(); });
-    qty.addEventListener("input", upd);
-    const add = () => {
-      const g = grams();
-      if (!(g > 0) || g > 10000) return toast("כמות לא תקינה");
-      const u = unit.value === "" ? null : units[+unit.value][0];
-      mealDraft.push(foodEntry(f, g, mealType, u, u ? +qty.value : undefined));
-      renderAddCard(entries); $("#foodSearch").focus();
-    };
-    $("#addItem").addEventListener("click", add);
-    qty.addEventListener("keydown", (e) => { if (e.key === "Enter") add(); });
-    upd(); qty.focus(); qty.select();
+    openAmount(f, { onAdd: onAdd || ((en) => { mealDraft.push(en); renderAddCard(entries); $("#foodSearch").focus(); }) });
   };
   input.addEventListener("input", show);
   input.addEventListener("focus", () => { if (!fullDbReady()) loadFullDb().then(() => { if (document.activeElement === input && input.value) show(); }).catch(() => {}); });
@@ -601,6 +700,170 @@ function bindSearch(card, entries) {
       e.preventDefault(); hl = (hl + (e.key === "ArrowDown" ? 1 : -1) + matches.length) % matches.length;
       $$("button", results).forEach((b, i) => b.classList.toggle("hl", i === hl));
     } else if (e.key === "Enter") { e.preventDefault(); pick(matches[Math.max(hl, 0)]); }
+  });
+}
+
+// ---------- my dishes (recipes) ----------
+const DISH_NAMES = ["לזניה", "סטייק", "קציצות", "שניצל", "פשטידה", "מרק עוף", "מרק ירקות", "שקשוקה", "חמין", "מג'דרה", "אורז עם עוף", "פסטה ברוטב עגבניות", "פסטה ברוטב שמנת", "עוף בתנור", "סלט", "מוקפץ", "קוסקוס", "עוגה", "פנקייק", "חביתה"];
+function recipeTotals(items) {
+  const sum = {}, raw = items.reduce((a, e) => a + (e.grams || 0), 0);
+  for (const e of items) for (const k of NUTRIENT_KEYS) if (Number.isFinite(e.n[k])) sum[k] = (sum[k] || 0) + e.n[k];
+  return { sum, raw };
+}
+function renderRecipe(card, entries, head) {
+  if (!recipeDraft) recipeDraft = { name: "", items: [], total: null, unitName: "", unitGrams: null };
+  const R = recipeDraft, { sum, raw } = recipeTotals(R.items), total = R.total || raw;
+  const per100 = (k) => (total > 0 ? ((sum[k] || 0) * 100) / total : 0);
+  const mine = getCustomFoods().filter((f) => f.kind === "recipe");
+  card.innerHTML = head + `
+    <p class="subtle" style="margin-bottom:12px">מכניסים את כל מה שנכנס לסיר ואת משקל המנה המוכנה. אחר כך כותבים רק כמה אכלת (למשל 157 ג׳), והערכים מחושבים לבד.</p>
+    <label class="field" style="margin-bottom:12px">שם המנה<input type="text" id="rName" maxlength="100" list="dishNames" placeholder="למשל: הקציצות של סבתא" value="${esc(R.name)}"></label>
+    <datalist id="dishNames">${DISH_NAMES.map((n) => `<option value="${esc(n)}">`).join("")}</datalist>
+    <label class="field">מה נכנס למנה<div class="search-wrap"><input type="search" id="foodSearch" placeholder="חיפוש רכיב: בשר טחון, שמנת, גבינה צהובה…" autocomplete="off"><div class="results" id="results" hidden></div></div></label>
+    <div id="amountRow" class="amount-row" hidden></div>
+    ${R.items.length ? `<div class="meal-items">${R.items.map((e, i) => `<div class="meal-item">
+        <span>${esc(e.name)}</span>
+        <label class="mini-qty"><input type="number" inputmode="decimal" min="0" step="any" data-rqty="${i}" value="${e.unit ? r1(e.qty) : r0(e.grams)}" aria-label="כמות"><span>${esc(e.unit || "ג׳")}</span></label>
+        <button class="icon-btn" data-rrm="${i}" aria-label="הסרה">×</button>
+        <span class="macro-mini num">${r0(e.grams)} ג׳ · ${macroLine(e.n)}</span></div>`).join("")}</div>
+      <div class="form-grid" style="margin-bottom:12px">
+        <label class="field">משקל המנה המוכנה<div class="unit-input"><input type="number" inputmode="decimal" id="rTotal" min="1" placeholder="${r0(raw)}" value="${R.total || ""}"><span>ג׳</span></div></label>
+        <label class="field">מנה אחת (לא חובה)<div class="unit-input"><input type="number" inputmode="decimal" id="rUnitG" min="1" placeholder="למשל 60" value="${R.unitGrams || ""}"><span>ג׳</span></div></label>
+      </div>
+      <p class="subtle small-print" style="margin:-4px 0 12px">בבישול מים מתאדים, אז כדאי לשקול את הסיר המוכן (בלי הסיר עצמו). אם לא — נחשב לפי סכום הרכיבים: ${fmt(raw)} ג׳.</p>
+      <div class="totals num"><span>ב-100 ג׳ מהמנה:</span><span class="t-k"><b>${fmt(per100("kcal"))}</b> קק"ל</span><span class="t-p">חלבון <b>${r1(per100("protein"))}</b> ג׳</span><span class="t-c">פחמימות <b>${r1(per100("carbs"))}</b> ג׳</span><span class="t-f">שומן <b>${r1(per100("fat"))}</b> ג׳</span></div>
+      <div class="error" id="rErr"></div>
+      <div class="row-gap"><button class="btn" id="rSave" style="flex:1">${R.id ? "שמירת השינויים במנה" : "שמירת המנה"}</button>${R.id ? `<button class="btn secondary" id="rNew">מנה חדשה</button>` : ""}</div>`
+    : `<p class="subtle" style="margin-top:12px">עוד לא נוספו רכיבים.</p>`}
+    ${mine.length ? `<div class="section-label">המנות שלי</div>${mine.map((f) => `<div class="log-entry"><span>${esc(f.he)} <span class="subtle num">${fmt(f.totalGrams)} ג׳</span></span><span class="subtle num">${macroLine(f.per100g)} ל-100 ג׳</span>
+        <span class="meal-actions"><button class="btn-link small" data-redit="${esc(f.id)}">עריכה</button><button class="icon-btn" data-rdel="${esc(f.id)}" aria-label="מחיקה">×</button></span></div>`).join("")}` : ""}`;
+  bindCommon(card, entries);
+  const keepFields = () => {
+    R.name = $("#rName").value;
+    if ($("#rTotal")) { R.total = +$("#rTotal").value || null; R.unitGrams = +$("#rUnitG").value || null; }
+  };
+  bindSearch(card, entries, (en) => { keepFields(); R.items.push(en); renderAddCard(entries); $("#foodSearch").focus(); });
+  $$("[data-rrm]", card).forEach((b) => b.addEventListener("click", () => { keepFields(); R.items.splice(+b.dataset.rrm, 1); renderAddCard(entries); }));
+  $$("[data-rqty]", card).forEach((inp) => inp.addEventListener("change", () => {
+    keepFields();
+    const e = R.items[+inp.dataset.rqty], v = +inp.value;
+    if (v > 0 && v <= 100000) rescaleEntry(e, e.unit ? v * (e.grams / e.qty) : v);
+    renderAddCard(entries);
+  }));
+  ["#rTotal", "#rUnitG"].forEach((sel) => { const el = $(sel); if (el) el.addEventListener("change", () => { keepFields(); renderAddCard(entries); }); });
+  const nw = $("#rNew");
+  if (nw) nw.addEventListener("click", () => { recipeDraft = null; renderAddCard(entries); });
+  const save = $("#rSave");
+  if (save) save.addEventListener("click", async () => {
+    keepFields();
+    const name = R.name.trim(), { sum: S, raw: rawG } = recipeTotals(R.items), tot = R.total || rawG;
+    if (!name) return ($("#rErr").textContent = "נא לתת שם למנה");
+    if (!(tot > 0)) return ($("#rErr").textContent = "משקל לא תקין");
+    if (R.total && R.total > rawG * 3) return ($("#rErr").textContent = "משקל המנה המוכנה גדול פי 3 מהרכיבים — כנראה טעות (אם הוספת מים, הוסף/י אותם כרכיב)");
+    const per100g = {};
+    for (const k in S) per100g[k] = (S[k] * 100) / tot;
+    const body = {
+      name, per100g, kind: "recipe", totalGrams: tot,
+      units: R.unitGrams ? [["מנה", R.unitGrams]] : [],
+      ingredients: R.items.map((e) => ({ name: e.name, grams: e.grams, n: e.n, ...(e.foodId !== undefined ? { foodId: e.foodId } : {}), ...(e.unit ? { unit: e.unit, qty: e.qty } : {}) })),
+    };
+    save.disabled = true;
+    try {
+      const food = R.id ? await api("PUT", "foods/" + R.id, body) : await api("POST", "foods", body);
+      user.customFoods = (user.customFoods || []).filter((f) => f.id !== food.id).concat([food]); setCustomFoods(user.customFoods);
+      recipeDraft = null; addMode = "food"; quickGroup = "mine";
+      toast(`"${food.he}" נשמרה — עכשיו אפשר לרשום כמה אכלת`); renderAddCard(entries);
+    } catch (e) { save.disabled = false; $("#rErr").textContent = e.message; }
+  });
+  $$("[data-redit]", card).forEach((b) => b.addEventListener("click", () => {
+    const f = getCustomFoods().find((x) => x.id === b.dataset.redit);
+    recipeDraft = { id: f.id, name: f.he, total: f.totalGrams, unitName: "מנה", unitGrams: f.units && f.units[0] ? f.units[0][1] : null,
+      items: (f.ingredients || []).map((x) => ({ id: uid(), type: "food", ...JSON.parse(JSON.stringify(x)) })) };
+    renderAddCard(entries); card.scrollIntoView({ behavior: "smooth", block: "start" });
+  }));
+  $$("[data-rdel]", card).forEach((b) => b.addEventListener("click", async () => {
+    if (!confirm("למחוק את המנה? מה שכבר נרשם ביומן נשאר.")) return;
+    try {
+      await api("DELETE", "foods/" + b.dataset.rdel);
+      user.customFoods = user.customFoods.filter((f) => f.id !== b.dataset.rdel); setCustomFoods(user.customFoods);
+      if (recipeDraft && recipeDraft.id === b.dataset.rdel) recipeDraft = null;
+      renderAddCard(entries);
+    } catch (e) { handleError(e); }
+  }));
+}
+
+/** Amount picker for one food, in #amountRow. opts: { unitName, qty, label, onAdd(entry) } */
+function openAmount(f, opts = {}) {
+  const amountRow = $("#amountRow");
+  const units = f.units || [];
+  let ui = units.findIndex((u) => u[0] === opts.unitName);
+  const startQty = ui >= 0 ? opts.qty : opts.unitName ? 100 : opts.qty || 100;
+  amountRow.hidden = false;
+  amountRow.innerHTML = `
+    ${opts.label ? `<div class="amount-title"><b>${esc(f.he)}</b>${f.kind === "powder" ? ` <button type="button" class="btn-link small" id="editPowder">שינוי הערכים</button>` : ""}</div>` : ""}
+    <label class="field">כמות<input type="number" inputmode="decimal" id="qty" min="0" step="any" value="${startQty}"></label>
+    <label class="field">יחידה<select id="unit"><option value="">גרם</option>${units.map(([n, g], i) => `<option value="${i}" ${i === ui ? "selected" : ""}>${esc(n)} (${r1(g)} ג׳)</option>`).join("")}</select></label>
+    <button class="btn" id="addItem">הוספה</button>
+    <div class="amount-preview subtle num" id="preview"></div>
+    ${(() => {
+      const p = user.profile;
+      if ((p.avoidFoods || []).includes(f.id)) return `<div class="note warn amount-warn">⚠️ סימנת שאת/ה לא אוכל/ת את זה.</div>`;
+      const h = foodWarnings(f, p, N.excludedTags(p));
+      return h.length ? `<div class="note warn amount-warn">⚠️ ${f.core && !f.custom ? "לא מתאים לתזונה שבחרת" : "לפי שם המזון ייתכן שהוא מכיל"}: ${h.join(", ")}. כדאי לבדוק.</div>` : "";
+    })()}`;
+  const qty = $("#qty"), unit = $("#unit"), preview = $("#preview");
+  const grams = () => (unit.value === "" ? +qty.value : +qty.value * units[+unit.value][1]);
+  const upd = () => { const g = grams(); preview.textContent = g > 0 ? `= ${r0(g)} ג׳ · ${macroLine(scale(f, g))}` : ""; };
+  unit.addEventListener("change", () => { qty.value = unit.value === "" ? 100 : 1; upd(); });
+  qty.addEventListener("input", upd);
+  const add = () => {
+    const g = grams();
+    if (!(g > 0) || g > 10000) return toast("כמות לא תקינה");
+    const u = unit.value === "" ? null : units[+unit.value][0];
+    amountRow.hidden = true;
+    opts.onAdd(foodEntry(f, g, mealType, u, u ? +qty.value : undefined));
+  };
+  $("#addItem").addEventListener("click", add);
+  qty.addEventListener("keydown", (e) => { if (e.key === "Enter") add(); });
+  const ep = $("#editPowder");
+  if (ep) ep.addEventListener("click", () => powderForm(amountRow, () => openAmount(myPowder(), opts), f));
+  upd(); qty.focus(); qty.select();
+}
+
+/** Define (or redefine) "my protein powder" from its label, per 100 g. */
+function powderForm(el, done, prev = null) {
+  const v = (k) => (prev && prev.per100g[k] !== undefined ? r1(prev.per100g[k]) : "");
+  const scoop = prev && prev.units && prev.units[0] ? prev.units[0][1] : 30;
+  el.hidden = false;
+  el.innerHTML = `
+    <form id="powderForm" class="powder-form" novalidate>
+      <div class="amount-title"><b>אבקת החלבון שלך</b><span class="subtle"> — מעתיקים מהתווית את הערכים ל-100 גרם. מגדירים פעם אחת.</span></div>
+      <label class="field">שם<input type="text" name="name" maxlength="100" value="${esc(prev ? prev.he : "אבקת החלבון שלי")}"></label>
+      <div class="quick-grid">
+        <label class="field"><span class="t-p">חלבון ל-100 ג׳</span><div class="unit-input"><input type="number" inputmode="decimal" name="protein" min="0" max="100" required value="${v("protein")}"><span>ג׳</span></div></label>
+        <label class="field"><span class="t-c">פחמימות ל-100 ג׳</span><div class="unit-input"><input type="number" inputmode="decimal" name="carbs" min="0" max="100" placeholder="0" value="${v("carbs")}"><span>ג׳</span></div></label>
+        <label class="field"><span class="t-f">שומן ל-100 ג׳</span><div class="unit-input"><input type="number" inputmode="decimal" name="fat" min="0" max="100" placeholder="0" value="${v("fat")}"><span>ג׳</span></div></label>
+        <label class="field">קלוריות ל-100 ג׳<div class="unit-input"><input type="number" inputmode="decimal" name="kcal" min="0" placeholder="יחושב" value="${prev ? v("kcal") : ""}"><span>קק"ל</span></div></label>
+        <label class="field">משקל סקופ<div class="unit-input"><input type="number" inputmode="decimal" name="scoop" min="1" max="200" value="${scoop}"><span>ג׳</span></div></label>
+      </div>
+      <div class="error" id="powderErr"></div>
+      <button class="btn" style="width:100%">שמירה</button>
+    </form>`;
+  $("#powderForm").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(ev.target), num = (k) => (fd.get(k) === "" ? null : Number(fd.get(k)));
+    const p = num("protein"), c = num("carbs") ?? 0, fat = num("fat") ?? 0, scoopG = num("scoop") ?? 30;
+    if (!(p > 0) || p > 100) return ($("#powderErr").textContent = "נא להזין כמה חלבון יש ב-100 גרם (לפי התווית)");
+    if (c < 0 || fat < 0 || p + c + fat > 100) return ($("#powderErr").textContent = "סכום החלבון, הפחמימות והשומן לא יכול לעבור 100 ג׳ ל-100 ג׳");
+    if (!(scoopG > 0 && scoopG <= 200)) return ($("#powderErr").textContent = "משקל סקופ לא תקין");
+    const per100g = { kcal: num("kcal") ?? p * 4 + c * 4 + fat * 9, protein: p, carbs: c, fat };
+    try {
+      const food = await api("POST", "foods", { name: String(fd.get("name") || "").trim() || "אבקת החלבון שלי", per100g, units: [["סקופ", scoopG]], kind: "powder" });
+      let list = (user.customFoods || []).concat([food]);
+      if (prev) { await api("DELETE", "foods/" + prev.id).catch(() => {}); list = list.filter((f) => f.id !== prev.id); }
+      user.customFoods = list; setCustomFoods(list);
+      toast("אבקת החלבון נשמרה"); done();
+    } catch (e) { $("#powderErr").textContent = e.message; }
   });
 }
 

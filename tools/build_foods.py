@@ -55,7 +55,7 @@ E, M, FI, D, L = ["egg", "animal"], ["meat", "animal"], ["fish", "animal"], ["da
 CORE = {
     1561: ("eggs", E), 1564: ("eggs", E), 1570: ("eggs", E),
     805: ("meat", M), 873: ("meat", M), 924: ("meat", M), 944: ("meat", M), 1478: ("meat", M),
-    609: ("meat", M), 729: ("meat", M), 667: ("meat", M),
+    609: ("meat", M), 729: ("meat", M), 667: ("meat", M), 610: ("meat", M),
     1298: ("fish", FI), 1360: ("fish", FI), 1153: ("fish", FI), 1182: ("fish", FI), 9687: ("fish", FI),
     1316: ("fish", FI), 1373: ("fish", ["shellfish", "animal"]),
     10141: ("plant_protein", ["soy"]), 1704: ("plant_protein", ["soy"]), 9589: ("plant_protein", ["soy"]),
@@ -66,6 +66,8 @@ CORE = {
     2721: ("grains", []), 2727: ("grains", []), 8552: ("grains", ["gluten"]), 8553: ("grains", ["gluten"]),
     9550: ("grains", ["gluten"]), 2773: ("grains", []), 8199: ("grains", ["gluten"]), 2625: ("grains", ["gluten"]),
     8348: ("grains", ["gluten"]), 2062: ("grains", ["gluten"]), 1955: ("grains", ["gluten"]),
+    1919: ("grains", ["gluten"]), 9682: ("grains", ["gluten"]), 8354: ("grains", ["gluten"]),
+    10148: ("grains", ["gluten"]),  # oat drink: oats tagged gluten (cross-contamination; conservative)
     3459: ("grains", ["root", "nightshade"]), 3654: ("grains", ["root"]), 3961: ("vegetables", []), 2590: ("grains", []),
     3793: ("vegetables", []), 3663: ("vegetables", ["nightshade"]), 3839: ("vegetables", ["nightshade"]),
     3588: ("vegetables", []), 3590: ("vegetables", []), 3612: ("vegetables", ["cruciferous"]),
@@ -81,7 +83,7 @@ CORE = {
     3223: ("fruits", []), 3225: ("fruits", []), 3201: ("fruits", []), 3120: ("fruits", []), 3127: ("fruits", []),
     3339: ("fruits", []), 3327: ("fruits", []), 3250: ("fruits", []), 3263: ("fruits", []), 3322: ("fruits", []),
     3228: ("fruits", []), 3308: ("fruits", []), 8213: ("fruits", []), 3283: ("fruits", []), 3276: ("fruits", []),
-    3255: ("fruits", []),
+    3255: ("fruits", []), 3301: ("fruits", []),
     15: ("dairy", L), 25: ("dairy", L), 41: ("dairy", L), 94: ("dairy", L), 493: ("dairy", L), 500: ("dairy", L),
     494: ("dairy", L), 525: ("dairy", L), 522: ("dairy", L), 435: ("dairy", L), 447: ("dairy", L),
     423: ("dairy", L), 472: ("dairy", D), 8712: ("dairy", L),
@@ -90,6 +92,7 @@ CORE = {
     1899: ("nuts", []), 1898: ("nuts", ["sesame"]), 8549: ("nuts", ["treenut"]),
     4443: ("fats", []), 4282: ("fats", []),
     4385: ("fats", D, False), 4544: ("sweets", ["animal", "honey"], False), 4670: ("sweets", ["dairy"], False),
+    2581: ("snacks", ["peanut"], False),
 }
 
 # Largest single portion a suggestion may propose, for calorie-dense foods where the category cap

@@ -127,7 +127,7 @@ const ALLERGIES = {
 const CATEGORIES = {
   meat: "בשר ועוף", fish: "דגים ופירות ים", eggs: "ביצים", dairy: "מוצרי חלב",
   plant_protein: "חלבון מהצומח", legumes: "קטניות", grains: "דגנים ופחמימות",
-  vegetables: "ירקות", fruits: "פירות", nuts: "אגוזים וזרעים", fats: "שמנים", sweets: "ממתיקים",
+  vegetables: "ירקות", fruits: "פירות", nuts: "אגוזים וזרעים", fats: "שמנים", sweets: "ממתיקים", snacks: "חטיפים",
 };
 
 // ---------- Energy ----------
