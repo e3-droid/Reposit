@@ -111,3 +111,37 @@ test("children: no deficit or surplus whatever the goal; child DRIs, fiber AI an
   assert.equal(adult18.method, "adult");
   assert.equal(adult18.micros.iron, 15);
 });
+
+test("diets: Jain and sattvic exclusions, avoid groups and hand-picked foods", () => {
+  const base = { sex: "female", age: 34, weight: 58, height: 160, activity: "light", goal: "maintain", allergies: [], likes: [] };
+  const has = (id, tags, avoid) => N.foodAllowed(CORE_FOODS.find((f) => f.id === id), tags, avoid);
+  const jain = N.excludedTags({ ...base, diet: "jain" });
+  for (const id of [3820, 3798, 3459, 3626, 3762, 3812, 4544, 1561, 805, 1298]) assert.equal(has(id, jain), false, `jain allows ${id}`);
+  for (const id of [15, 3663, 3612, 1669, 2721, 1843]) assert.equal(has(id, jain), true, `jain blocks ${id}`); // milk, tomato, broccoli, lentils, rice, peanuts
+  const sattvic = N.excludedTags({ ...base, diet: "sattvic" });
+  assert.equal(has(3820, sattvic), false); // onion
+  assert.equal(has(3626, sattvic), true);  // carrot is fine
+  const groups = N.excludedTags({ ...base, diet: "omnivore", avoid: ["cruciferous", "nightshade"] });
+  assert.equal(has(3612, groups), false); assert.equal(has(3663, groups), false); assert.equal(has(3654, groups), true); // sweet potato isn't a nightshade
+  assert.equal(has(3201, N.excludedTags({ ...base, diet: "omnivore" }), new Set([3201])), false); // apple crossed out by hand
+  assert.equal(N.calcTargets({ ...base, diet: "jain" }).micros.iron, 32.4);
+  const p = { ...base, diet: "jain", avoid: ["cruciferous"], avoidFoods: [3663] };
+  for (let i = 0; i < 3; i++) for (const s of suggestions(p, N.calcTargets(p), sumEntries([]), CORE_FOODS, 3)) {
+    assert.ok(s.f.id !== 3663 && !s.f.tags.some((t) => jain.has(t) || t === "cruciferous"), s.f.he);
+  }
+});
+
+test("name-based warnings: garlic/onion found by word, not inside other words", async () => {
+  const { conflictTags } = await import("../site/js/foods.js");
+  const w = (he, tags) => conflictTags({ he }, new Set(tags));
+  assert.deepEqual(w("רוטב שום לסלט, אסם", ["allium"]), ["allium"]);
+  assert.deepEqual(w("שעועית ירוקה מבושלת עם שום ושמן זית", ["allium"]), ["allium"]);
+  assert.deepEqual(w("שומשום, גרעינים", ["allium"]), []);
+  assert.deepEqual(w("גבינה 5% שומן", ["allium"]), []);
+  assert.deepEqual(w("עוף בתיבול פלפל שחור", ["nightshade"]), []);
+  assert.deepEqual(w("סלט פלפלים קלויים", ["nightshade"]), ["nightshade"]);
+  assert.deepEqual(w("לפתן פירות, אפרסק", ["root", "cruciferous"]), []);
+  assert.deepEqual(w("דבש תמרים (סילאן)", ["honey"]), []);
+  assert.deepEqual(w("שניצל תירס", ["meat"]), []);
+  assert.deepEqual(w("קציצות בשר בקר", ["meat"]), ["meat"]);
+});

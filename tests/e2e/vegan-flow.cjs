@@ -28,7 +28,7 @@ const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + msg); if (!c) pro
   await page.click('[data-single=goal][data-val=lose]'); await page.click('[data-single=activity][data-val=light]'); await page.click('#next');
   await page.click('[data-single=diet][data-val=vegan]');
   await page.click('[data-multi=allergies][data-val=soy]'); await page.click('[data-multi=allergies][data-val=gluten]');
-  await page.click('#next');
+  await page.click('#next'); await page.click('#next'); // diet → foods I don't eat → likes
   const likeIds = await page.$$eval('[data-multi=likes]', (bs) => bs.map((x) => +x.dataset.val));
   const badLikes = likeIds.map((id) => CORE_FOODS.find((f) => f.id === id)).filter((f) => f.tags.some((t) => ['meat', 'fish', 'shellfish', 'dairy', 'egg', 'animal', 'soy', 'gluten'].includes(t)));
   ok(likeIds.length > 10 && badLikes.length === 0, `likes list (${likeIds.length}) has no animal/soy/gluten foods ${badLikes.map((f) => f.he).join(';')}`);
@@ -75,7 +75,7 @@ const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + msg); if (!c) pro
   await page.goto(BASE + '/#profile'); await page.waitForSelector('#editProfile');
   await page.click('#editProfile'); await page.waitForSelector('[data-single=sex]');
   ok((await page.inputValue('input[name=weight]')) === '68', 'edit form is prefilled');
-  await page.click('#next'); await page.click('[data-single=goal][data-val=maintain]'); await page.click('#next'); await page.click('#next'); await page.click('#next');
+  await page.click('#next'); await page.click('[data-single=goal][data-val=maintain]'); for (let i = 0; i < 4; i++) await page.click('#next');
   await page.waitForSelector('#wheel svg');
   const kcal = (s) => +s.match(/([\d,]+) קק"ל/)[1].replace(/,/g, '');
   const before = kcal(target), after = kcal(await page.textContent('.day-head .muted'));

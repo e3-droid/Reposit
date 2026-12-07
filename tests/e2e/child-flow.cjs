@@ -21,7 +21,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process
   ok((await page.textContent('.onb .card')).includes('צורכי הגדילה'), 'growth note shown');
   await page.click('[data-single=activity][data-val=moderate]');
   if (OUT) await page.screenshot({ path: path.join(OUT, '02-goal-minor.png'), fullPage: true });
-  await page.click('#next'); await page.click('#next'); await page.click('#next');
+  for (let i = 0; i < 4; i++) await page.click('#next'); // activity → diet → foods I don't eat → likes → done
   await page.waitForSelector('#wheel svg');
   const head = await page.textContent('.day-head .muted');
   ok(head.includes('יעד לפי צורכי גדילה') && head.includes('2,140'), 'today header: ' + head);

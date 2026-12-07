@@ -44,7 +44,11 @@ FIELDS = [
 ]
 
 # Core foods: code -> (category, tags[, suggest]) — tags checked by hand.
-# tags: meat, fish, shellfish, dairy, lactose, egg, peanut, treenut, soy, gluten, sesame, animal
+# tags: meat, fish, shellfish, dairy, lactose, egg, peanut, treenut, soy, gluten, sesame, animal,
+#       honey, and plant groups some diets avoid: allium (onion family), root (grows underground:
+#       roots, tubers, bulbs), cruciferous (cabbage family), nightshade (tomato/pepper/eggplant/potato),
+#       mushroom. Peanuts are not tagged root (Jain practice generally allows them).
+# Homemade hummus salad (1640) is tagged allium on the assumption that it contains garlic, as usual recipes do.
 # Refined soy oil is not tagged as soy (exempt from allergen labelling; FDA FALCPA).
 # Oats are tagged gluten (cross-contamination; conservative). Aged hard cheese: dairy, not lactose.
 E, M, FI, D, L = ["egg", "animal"], ["meat", "animal"], ["fish", "animal"], ["dairy", "animal"], ["dairy", "lactose", "animal"]
@@ -58,16 +62,22 @@ CORE = {
     9851: ("plant_protein", ["gluten"]), 8221: ("plant_protein", ["soy"]), 1749: ("plant_protein", ["soy"]),
     8547: ("plant_protein", []),
     1669: ("legumes", []), 1653: ("legumes", []), 1615: ("legumes", []), 1605: ("legumes", []),
-    1661: ("legumes", []), 1640: ("legumes", ["sesame"]),
+    1661: ("legumes", []), 1640: ("legumes", ["sesame", "allium"]),
     2721: ("grains", []), 2727: ("grains", []), 8552: ("grains", ["gluten"]), 8553: ("grains", ["gluten"]),
     9550: ("grains", ["gluten"]), 2773: ("grains", []), 8199: ("grains", ["gluten"]), 2625: ("grains", ["gluten"]),
     8348: ("grains", ["gluten"]), 2062: ("grains", ["gluten"]), 1955: ("grains", ["gluten"]),
-    3459: ("grains", []), 3654: ("grains", []), 3961: ("vegetables", []), 2590: ("grains", []),
-    3793: ("vegetables", []), 3663: ("vegetables", []), 3839: ("vegetables", []), 3588: ("vegetables", []),
-    3590: ("vegetables", []), 3612: ("vegetables", []), 3615: ("vegetables", []), 3776: ("vegetables", []),
-    3626: ("vegetables", []), 3848: ("vegetables", []), 3794: ("vegetables", []), 3982: ("vegetables", []),
-    3820: ("vegetables", []), 3812: ("vegetables", []), 3767: ("vegetables", []), 3756: ("vegetables", []),
-    3762: ("vegetables", []),
+    3459: ("grains", ["root", "nightshade"]), 3654: ("grains", ["root"]), 3961: ("vegetables", []), 2590: ("grains", []),
+    3793: ("vegetables", []), 3663: ("vegetables", ["nightshade"]), 3839: ("vegetables", ["nightshade"]),
+    3588: ("vegetables", []), 3590: ("vegetables", []), 3612: ("vegetables", ["cruciferous"]),
+    3615: ("vegetables", ["cruciferous"]), 3776: ("vegetables", ["cruciferous"]), 3626: ("vegetables", ["root"]),
+    3848: ("vegetables", []), 3794: ("vegetables", ["nightshade"]), 3982: ("vegetables", ["nightshade"]),
+    3820: ("vegetables", ["allium", "root"]), 3812: ("vegetables", ["mushroom"]),
+    3767: ("vegetables", ["cruciferous"]), 3756: ("vegetables", []), 3762: ("vegetables", ["root"]),
+    # added so they can be excluded individually and so diets that avoid them have something to avoid
+    3798: ("vegetables", ["allium", "root"], False), 3802: ("vegetables", ["allium"]),
+    3819: ("vegetables", ["allium"], False), 3843: ("vegetables", ["root", "cruciferous"]),
+    3852: ("vegetables", ["root", "cruciferous"]), 3774: ("vegetables", ["cruciferous"]),
+    3766: ("vegetables", ["cruciferous"]),
     3223: ("fruits", []), 3225: ("fruits", []), 3201: ("fruits", []), 3120: ("fruits", []), 3127: ("fruits", []),
     3339: ("fruits", []), 3327: ("fruits", []), 3250: ("fruits", []), 3263: ("fruits", []), 3322: ("fruits", []),
     3228: ("fruits", []), 3308: ("fruits", []), 8213: ("fruits", []), 3283: ("fruits", []), 3276: ("fruits", []),
@@ -79,7 +89,7 @@ CORE = {
     1854: ("nuts", ["treenut"]), 1828: ("nuts", ["treenut"]), 1873: ("nuts", []), 9440: ("nuts", []),
     1899: ("nuts", []), 1898: ("nuts", ["sesame"]), 8549: ("nuts", ["treenut"]),
     4443: ("fats", []), 4282: ("fats", []),
-    4385: ("fats", D, False), 4544: ("sweets", ["animal"], False), 4670: ("sweets", ["dairy"], False),
+    4385: ("fats", D, False), 4544: ("sweets", ["animal", "honey"], False), 4670: ("sweets", ["dairy"], False),
 }
 
 # Largest single portion a suggestion may propose, for calorie-dense foods where the category cap

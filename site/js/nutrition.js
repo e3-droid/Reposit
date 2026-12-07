@@ -87,11 +87,28 @@ const GOALS = {
   muscle: { he: "עלייה במסת שריר", icon: "💪" },
 };
 
+// veg: counts as vegetarian for the iron ×1.8 rule (NASEM).
+// Jain: lacto-vegetarian; no eggs, honey, anything that grows underground (incl. onion, garlic,
+// potato, carrot, beet), and no mushrooms. Sattvic (common Hindu practice): lacto-vegetarian,
+// no eggs, onion, garlic or mushrooms. Practice varies by family and community — the extra
+// "foods I don't eat" options cover the differences.
 const DIETS = {
   omnivore: { he: "אוכל הכול", excludes: [] },
   pescatarian: { he: "פסקטריאני (דגים, בלי בשר)", excludes: ["meat"] },
-  vegetarian: { he: "צמחוני (בלי בשר ובלי דגים)", excludes: ["meat", "fish", "shellfish"] },
-  vegan: { he: "טבעוני", excludes: ["meat", "fish", "shellfish", "dairy", "egg", "animal"] },
+  vegetarian: { he: "צמחוני (בלי בשר ובלי דגים)", excludes: ["meat", "fish", "shellfish"], veg: true },
+  lacto_vegetarian: { he: "צמחוני בלי ביצים (לקטו-צמחוני)", excludes: ["meat", "fish", "shellfish", "egg"], veg: true },
+  vegan: { he: "טבעוני", excludes: ["meat", "fish", "shellfish", "dairy", "egg", "animal"], veg: true },
+  sattvic: { he: "סאטווי (צמחוני בלי ביצים, בצל, שום ופטריות)", excludes: ["meat", "fish", "shellfish", "egg", "allium", "mushroom"], veg: true },
+  jain: { he: "ג'יין (צמחוני בלי ביצים, דבש, פטריות וכל מה שגדל מתחת לאדמה — כולל בצל, שום, תפוח אדמה וגזר)", excludes: ["meat", "fish", "shellfish", "egg", "honey", "root", "allium", "mushroom"], veg: true },
+};
+
+// Groups of plant foods a person can choose to leave out, on top of any diet.
+const AVOID = {
+  allium: { he: "בצל ושום", sub: "גם כרישה ובצל ירוק", tag: "allium" },
+  root: { he: "ירקות שורש", sub: "כל מה שגדל מתחת לאדמה: תפוח אדמה, גזר, סלק, בצל, שום", tag: "root" },
+  cruciferous: { he: "מצליבים", sub: "כרוב, ברוקולי, כרובית, צנון, לפת", tag: "cruciferous" },
+  nightshade: { he: "סולניים", sub: "עגבנייה, פלפל, חציל, תפוח אדמה", tag: "nightshade" },
+  mushroom: { he: "פטריות", sub: "", tag: "mushroom" },
 };
 
 const ALLERGIES = {
@@ -233,7 +250,7 @@ function microTargets(p) {
   for (const m of MICROS) {
     let v = DRI[p.sex][m.key][b];
     // NASEM: iron requirement for vegetarians/vegans is 1.8× due to lower bioavailability of non-heme iron.
-    if (m.key === "iron" && (p.diet === "vegetarian" || p.diet === "vegan")) v = Math.round(v * 1.8 * 10) / 10;
+    if (m.key === "iron" && DIETS[p.diet] && DIETS[p.diet].veg) v = Math.round(v * 1.8 * 10) / 10;
     micros[m.key] = v;
   }
   return micros;
@@ -249,9 +266,12 @@ function split(protein, carbs, fat) {
 function excludedTags(profile) {
   const tags = new Set(DIETS[profile.diet].excludes);
   for (const a of profile.allergies || []) ALLERGIES[a].excludes.forEach((t) => tags.add(t));
+  for (const g of profile.avoid || []) if (AVOID[g]) tags.add(AVOID[g].tag);
   return tags;
 }
-function foodAllowed(food, tags) {
+/** avoidFoods: optional Set of core-food ids the person said they don't eat. */
+function foodAllowed(food, tags, avoidFoods) {
+  if (avoidFoods && avoidFoods.has(food.id)) return false;
   return !food.tags.some((t) => tags.has(t));
 }
 function scaleFood(food, grams) {
@@ -262,7 +282,7 @@ function scaleFood(food, grams) {
 }
 
 export const NUTRITION = {
-  MICROS, DRI, ACTIVITY, GOALS, DIETS, ALLERGIES, CATEGORIES, ADULT_AGE, PA_CHILD,
+  MICROS, DRI, ACTIVITY, GOALS, DIETS, AVOID, ALLERGIES, CATEGORIES, ADULT_AGE, PA_CHILD,
   bmr, childEer, calcTargets, excludedTags, foodAllowed, scaleFood,
 };
 export default NUTRITION;

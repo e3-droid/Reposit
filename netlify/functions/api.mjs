@@ -50,7 +50,10 @@ function cleanProfile(p) {
     diet: p.diet in N.DIETS ? p.diet : fail(400, "תזונה לא תקינה"),
     allergies: Array.isArray(p.allergies) ? [...new Set(p.allergies.filter((a) => a in N.ALLERGIES))] : [],
     likes: Array.isArray(p.likes) ? [...new Set(p.likes.filter((x) => Number.isInteger(x)))].slice(0, 300) : [],
+    avoid: Array.isArray(p.avoid) ? [...new Set(p.avoid.filter((a) => a in N.AVOID))] : [],
+    avoidFoods: Array.isArray(p.avoidFoods) ? [...new Set(p.avoidFoods.filter((x) => Number.isInteger(x)))].slice(0, 300) : [],
   };
+  if (out.avoidFoods.length) out.likes = out.likes.filter((x) => !out.avoidFoods.includes(x));
   // Under 18 the only goal is growth-appropriate intake (see calcChildTargets).
   if (out.age < N.ADULT_AGE) out.goal = "maintain";
   return out;

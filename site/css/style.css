@@ -311,3 +311,5 @@ input:focus, select:focus { outline: 2px solid var(--ink); outline-offset: -1px;
 @media (max-width: 900px) and (hover: none) {
   input[type=text], input[type=email], input[type=password], input[type=number], input[type=search], input[type=time], input[type=date], select { font-size: 16px; }
 }
+/* foods the person doesn't eat: selected = crossed out, not "chosen" */
+.chip.avoid.on { background: #fdecec; border-color: #e8b4b1; color: #9b1c17; text-decoration: line-through; }

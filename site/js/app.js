@@ -2,7 +2,7 @@ import { api } from "./api.js";
 import { NUTRITION as N } from "./nutrition.js";
 import { sumEntries, microAvg, gaps, suggestions } from "./logic.js";
 import { CORE_FOODS } from "./core-foods.js";
-import { loadFullDb, fullDbReady, searchFoods, getFood, scale, setCustomFoods, getCustomFoods, allergyHints } from "./foods.js";
+import { loadFullDb, fullDbReady, searchFoods, getFood, scale, setCustomFoods, getCustomFoods, foodWarnings } from "./foods.js";
 import { renderWheel } from "./wheel.js";
 import { barChart, lineChart } from "./charts.js";
 
@@ -136,9 +136,9 @@ function renderAuth(mode = "signup") {
 }
 
 // ---------- onboarding ----------
-const ONB_STEPS = ["body", "goal", "diet", "likes"];
+const ONB_STEPS = ["body", "goal", "diet", "avoid", "likes"];
 function renderOnboarding() {
-  if (!onbData) onbData = Object.assign({ sex: "", age: "", weight: "", height: "", activity: "", goal: "", diet: "omnivore", allergies: [], likes: [] },
+  if (!onbData) onbData = Object.assign({ sex: "", age: "", weight: "", height: "", activity: "", goal: "", diet: "omnivore", allergies: [], likes: [], avoid: [], avoidFoods: [] },
     user.profile ? JSON.parse(JSON.stringify(user.profile)) : {});
   const d = onbData, step = ONB_STEPS[onbStep];
   let body = "";
@@ -173,11 +173,23 @@ function renderOnboarding() {
       <div class="choice-grid">${Object.entries(N.DIETS).map(([k, x]) => choice("diet", k, x.he.split(" (")[0], sub(x.he), d.diet)).join("")}</div>
       <div class="section-label">אלרגיות ורגישויות <span class="subtle">(אפשר לבחור כמה)</span></div>
       <div class="chips">${Object.entries(N.ALLERGIES).map(([k, a]) => `<button type="button" class="chip ${d.allergies.includes(k) ? "on" : ""}" data-multi="allergies" data-val="${k}">${a.he}</button>`).join("")}</div>
-      <p class="subtle" style="margin-top:12px">מזונות שלא מתאימים לך לא יוצעו לך בהמלצות. באלרגיה מסכנת חיים — תמיד לבדוק את התווית של המוצר עצמו.</p>`;
+      <div class="section-label">צמחים שאני לא אוכל/ת <span class="subtle">(אפשר לבחור כמה, בנוסף לסגנון התזונה)</span></div>
+      <div class="choice-grid">${Object.entries(N.AVOID).map(([k, a]) => `<button type="button" class="choice ${d.avoid.includes(k) ? "on" : ""}" data-multi="avoid" data-val="${k}">בלי ${a.he}${a.sub ? `<small>${a.sub}</small>` : ""}</button>`).join("")}</div>
+      <p class="subtle" style="margin-top:12px">מזונות שלא מתאימים לך לא יוצעו לך בהמלצות, ובחיפוש תופיע אזהרה. באלרגיה מסכנת חיים — תמיד לבדוק את התווית של המוצר עצמו.</p>`;
+  } else if (step === "avoid") {
+    const tags = N.excludedTags(d);
+    const byCat = {};
+    CORE_FOODS.filter((f) => N.foodAllowed(f, tags)).forEach((f) => (byCat[f.cat] = byCat[f.cat] || []).push(f));
+    body = `
+      <h1>יש משהו שאת/ה לא אוכל/ת?</h1>
+      <p class="muted" style="margin-top:6px">לא חובה. מה שתסמנ/י לא יוצע לך, ובחיפוש תופיע אזהרה. אפשר לשנות בכל זמן.</p>
+      ${["vegetables", "fruits", "legumes", "grains", "plant_protein", "nuts", "dairy", "eggs", "fish", "meat", "fats", "sweets"].map((c) => [c, N.CATEGORIES[c]]).filter(([c]) => byCat[c]).map(([c, label]) => `
+        <div class="section-label">${label}</div>
+        <div class="chips">${byCat[c].map((f) => `<button type="button" class="chip avoid ${d.avoidFoods.includes(f.id) ? "on" : ""}" data-multi="avoidFoods" data-val="${f.id}">${esc(shortName(f.he))}</button>`).join("")}</div>`).join("")}`;
   } else {
     const tags = N.excludedTags(d);
     const byCat = {};
-    CORE_FOODS.filter((f) => f.suggest && N.foodAllowed(f, tags)).forEach((f) => (byCat[f.cat] = byCat[f.cat] || []).push(f));
+    CORE_FOODS.filter((f) => f.suggest && N.foodAllowed(f, tags, new Set(d.avoidFoods))).forEach((f) => (byCat[f.cat] = byCat[f.cat] || []).push(f));
     body = `
       <h1>מה את/ה אוהב/ת לאכול?</h1>
       <p class="muted" style="margin-top:6px">ההמלצות היומיות יעדיפו את המזונות שבחרת. אפשר לשנות בכל זמן.</p>
@@ -200,7 +212,7 @@ function renderOnboarding() {
     </div>`;
   $$("[data-single]").forEach((b) => b.addEventListener("click", () => { d[b.dataset.single] = b.dataset.val; renderOnboarding(); }));
   $$("[data-multi]").forEach((b) => b.addEventListener("click", () => {
-    const arr = d[b.dataset.multi], v = b.dataset.multi === "likes" ? Number(b.dataset.val) : b.dataset.val;
+    const arr = d[b.dataset.multi], v = ["likes", "avoidFoods"].includes(b.dataset.multi) ? Number(b.dataset.val) : b.dataset.val;
     const i = arr.indexOf(v); i >= 0 ? arr.splice(i, 1) : arr.push(v);
     b.classList.toggle("on");
   }));
@@ -213,7 +225,7 @@ function renderOnboarding() {
     const err = validateStep(step, d);
     if (err) return ($("#onbErr").textContent = err);
     if (onbStep < ONB_STEPS.length - 1) { onbStep++; return renderOnboarding(); }
-    const profile = { sex: d.sex, age: +d.age, weight: +d.weight, height: +d.height, activity: d.activity, goal: d.goal, diet: d.diet, allergies: d.allergies, likes: d.likes };
+    const profile = { sex: d.sex, age: +d.age, weight: +d.weight, height: +d.height, activity: d.activity, goal: d.goal, diet: d.diet, allergies: d.allergies, likes: d.likes.filter((x) => !d.avoidFoods.includes(x)), avoid: d.avoid, avoidFoods: d.avoidFoods };
     const weightChanged = !user.profile || user.profile.weight !== profile.weight;
     $("#next").disabled = true;
     try {
@@ -558,7 +570,12 @@ function bindSearch(card, entries) {
       <label class="field">יחידה<select id="unit"><option value="">גרם</option>${units.map(([n, g], i) => `<option value="${i}">${esc(n)} (${r1(g)} ג׳)</option>`).join("")}</select></label>
       <button class="btn" id="addItem">הוספה</button>
       <div class="amount-preview subtle num" id="preview"></div>
-      ${(() => { const h = allergyHints(f, user.profile.allergies); return h.length ? `<div class="note warn amount-warn">⚠️ לפי שם המזון ייתכן שהוא מכיל: ${h.join(", ")}. כדאי לבדוק.</div>` : ""; })()}`;
+      ${(() => {
+        const p = user.profile;
+        if ((p.avoidFoods || []).includes(f.id)) return `<div class="note warn amount-warn">⚠️ סימנת שאת/ה לא אוכל/ת את זה.</div>`;
+        const h = foodWarnings(f, p, N.excludedTags(p));
+        return h.length ? `<div class="note warn amount-warn">⚠️ ${f.core && !f.custom ? "לא מתאים לתזונה שבחרת" : "לפי שם המזון ייתכן שהוא מכיל"}: ${h.join(", ")}. כדאי לבדוק.</div>` : "";
+      })()}`;
     const qty = $("#qty"), unit = $("#unit"), preview = $("#preview");
     const grams = () => (unit.value === "" ? +qty.value : +qty.value * units[+unit.value][1]);
     const upd = () => { const g = grams(); preview.textContent = g > 0 ? `= ${r0(g)} ג׳ · ${macroLine(scale(f, g))}` : ""; };
@@ -705,6 +722,7 @@ function renderProfile() {
             <dt>מטרה</dt><dd>${goalLabel(p)}</dd>
             <dt>תזונה</dt><dd>${N.DIETS[p.diet].he}</dd>
             <dt>אלרגיות</dt><dd>${p.allergies.length ? p.allergies.map((a) => N.ALLERGIES[a].he).join(", ") : "אין"}</dd>
+            <dt>לא אוכל/ת</dt><dd>${[...(p.avoid || []).map((a) => N.AVOID[a].he), ...(p.avoidFoods || []).map((id) => { const f = CORE_FOODS.find((x) => x.id === id); return f ? shortName(f.he).split(",")[0] : null; }).filter(Boolean)].join(", ") || "—"}</dd>
           </dl>
         </div>
         <div class="card">
@@ -730,7 +748,7 @@ function renderProfile() {
             <p><b>3. יעד לפי המטרה: ${fmt(T.kcal)} קק"ל</b><br>
             ${{ lose: "גירעון של 500 קק\"ל (המלצת NIH לירידה של כחצי ק\"ג בשבוע)", maintain: "ללא שינוי", gain: "עודף של 500 קק\"ל", muscle: "עודף של 10% (מסקירת Iraki et al. 2019)" }[p.goal]}</p><br>`}
             <p><b>${T.minor ? 3 : 4}. חלבון: ${T.protein} ג׳</b> (${T.proteinPerKg} ג׳ לק"ג${T.minor ? ", ה-RDA לגיל" : ""}) · <b>שומן: ${T.fat} ג׳</b> (${r0((T.fat * 9 / T.kcal) * 100)}% מהקלוריות) · <b>סיבים: ${T.fiber} ג׳</b> (${T.minor ? "הצריכה המומלצת לגיל" : "14 ג׳ לכל 1000 קק\"ל"}) · <b>פחמימות: ${T.carbs} ג׳</b> (היתרה, בלי סיבים — כמו בתוויות בישראל)</p><br>
-            <p><b>${T.minor ? 4 : 5}. ויטמינים ומינרלים</b> לפי טבלאות ה-DRI של האקדמיה הלאומית למדעים בארה"ב, לפי גיל ומין${p.diet === "vegetarian" || p.diet === "vegan" ? " (ברזל × 1.8 לצמחונים/טבעונים)" : ""}.</p>
+            <p><b>${T.minor ? 4 : 5}. ויטמינים ומינרלים</b> לפי טבלאות ה-DRI של האקדמיה הלאומית למדעים בארה"ב, לפי גיל ומין${N.DIETS[p.diet].veg ? " (ברזל × 1.8 לצמחונים/טבעונים)" : ""}.</p>
             ${T.notes.map((n) => `<div class="note warn" style="margin-top:12px">${n}</div>`).join("")}
             <p style="margin-top:14px"><a href="#sources">לרשימת המקורות המלאה ←</a></p>
           </div>

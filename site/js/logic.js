@@ -31,7 +31,8 @@ export function gaps(T, S) {
 export function suggestions(profile, T, S, coreFoods, max = 3) {
   const tags = N.excludedTags(profile);
   const kcalLeft = T.kcal - S.kcal;
-  const pool = coreFoods.filter((f) => f.suggest && N.foodAllowed(f, tags));
+  const avoidFoods = new Set(profile.avoidFoods || []);
+  const pool = coreFoods.filter((f) => f.suggest && N.foodAllowed(f, tags, avoidFoods));
   const likes = new Set(profile.likes || []);
   const out = [];
   const used = new Set();
