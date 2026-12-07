@@ -114,7 +114,7 @@ function renderAuth(mode = "signup") {
           <label class="field">סיסמה<input type="password" name="password" required minlength="8" autocomplete="${mode === "signup" ? "new-password" : "current-password"}" dir="ltr"></label>
           <div class="error" id="authErr"></div>
           <button class="btn" type="submit">${mode === "signup" ? "יצירת חשבון" : "כניסה"}</button>
-          ${mode === "signup" ? `<p class="subtle">בהרשמה את/ה מאשר/ת שמירה של נתוני הגוף והתזונה שלך לצורך חישוב היעדים. אפשר למחוק את החשבון וכל הנתונים בכל רגע מעמוד הפרופיל.</p>` : ""}
+          ${mode === "signup" ? `<p class="subtle">בהרשמה את/ה מאשר/ת שמירה של נתוני הגוף והתזונה שלך לצורך חישוב היעדים. אפשר למחוק את החשבון וכל הנתונים בכל רגע מעמוד הפרופיל. מתחת לגיל 18 — ההרשמה בידיעת הורה.</p>` : ""}
         </form>
       </div>
     </div>`;
@@ -149,16 +149,20 @@ function renderOnboarding() {
       <div class="section-label">מין ביולוגי <span class="subtle">(משפיע על חילוף החומרים ועל ההמלצות לוויטמינים)</span></div>
       <div class="choice-grid">${choice("sex", "male", "זכר", "", d.sex)}${choice("sex", "female", "נקבה", "", d.sex)}</div>
       <div class="form-grid" style="margin-top:18px">
-        <label class="field">גיל<div class="unit-input"><input type="number" inputmode="numeric" name="age" min="18" max="100" value="${esc(d.age)}"><span>שנים</span></div></label>
-        <label class="field">משקל<div class="unit-input"><input type="number" inputmode="decimal" name="weight" min="35" max="300" step="0.1" value="${esc(d.weight)}"><span>ק"ג</span></div></label>
-        <label class="field">גובה<div class="unit-input"><input type="number" inputmode="numeric" name="height" min="120" max="230" value="${esc(d.height)}"><span>ס"מ</span></div></label>
+        <label class="field">גיל<div class="unit-input"><input type="number" inputmode="numeric" name="age" min="1" max="100" value="${esc(d.age)}"><span>שנים</span></div></label>
+        <label class="field">משקל<div class="unit-input"><input type="number" inputmode="decimal" name="weight" min="5" max="300" step="0.1" value="${esc(d.weight)}"><span>ק"ג</span></div></label>
+        <label class="field">גובה<div class="unit-input"><input type="number" inputmode="numeric" name="height" min="60" max="230" value="${esc(d.height)}"><span>ס"מ</span></div></label>
       </div>
-      <div class="note warn" style="margin-top:18px">החישובים מיועדים למבוגרים (18+). לא מתאים להריון, הנקה או מצב רפואי — במקרים אלה יש להתייעץ עם דיאטנ/ית.</div>`;
+      <div class="note warn" style="margin-top:18px">מתאים מגיל שנה. מתחת לגיל 18 החישוב לפי נוסחאות לילדים ונוער, והיעד הוא לפי צורכי הגדילה. לא מתאים לתינוקות מתחת לגיל שנה, להריון, להנקה או למצב רפואי — במקרים אלה יש להתייעץ עם רופא/ה או דיאטנ/ית.</div>`;
   } else if (step === "goal") {
     const sub = (s) => (s.includes("(") ? s.split(" (")[1].replace(")", "") : "");
+    const minor = Number(d.age) < N.ADULT_AGE;
+    if (minor) d.goal = "maintain";
     body = `
-      <h1>מה המטרה שלך?</h1>
-      <div class="choice-grid" style="margin-top:18px">${Object.entries(N.GOALS).map(([k, g]) => choice("goal", k, g.icon + " " + g.he, goalHint(k), d.goal)).join("")}</div>
+      <h1>${minor ? "רמת פעילות" : "מה המטרה שלך?"}</h1>
+      ${minor
+        ? `<div class="note" style="margin-top:14px">מתחת לגיל 18 היעד היומי הוא לפי צורכי הגדילה, בלי דיאטה לירידה או לעלייה במשקל — כך ממליצה האקדמיה האמריקאית לרפואת ילדים. לשינוי משקל בגיל הזה כדאי להיעזר ברופא/ת ילדים או דיאטנ/ית.</div>`
+        : `<div class="choice-grid" style="margin-top:18px">${Object.entries(N.GOALS).map(([k, g]) => choice("goal", k, g.icon + " " + g.he, goalHint(k), d.goal)).join("")}</div>`}
       <div class="section-label">רמת פעילות</div>
       <div class="choice-grid">${Object.entries(N.ACTIVITY).map(([k, a]) => choice("activity", k, a.he.split(" (")[0], sub(a.he), d.activity)).join("")}</div>`;
   } else if (step === "diet") {
@@ -220,6 +224,21 @@ function renderOnboarding() {
     } catch (e) { $("#next").disabled = false; $("#onbErr").textContent = e.message; }
   });
 }
+function goalLabel(p) {
+  return p.age < N.ADULT_AGE ? "יעד לפי צורכי גדילה" : N.GOALS[p.goal].he;
+}
+function energyExplainChild(p, T) {
+  const h = (p.height / 100).toFixed(2);
+  const formula = T.method === "toddler"
+    ? `<code>89×${p.weight} − 100 + 20</code> (גילאי 1–2)`
+    : p.sex === "male"
+      ? `<code>88.5 − 61.9×${p.age} + ${T.pa.toFixed(2)}×(26.7×${p.weight} + 903×${h}) + ${T.growth}</code>`
+      : `<code>135.3 − 30.8×${p.age} + ${T.pa.toFixed(2)}×(10×${p.weight} + 934×${h}) + ${T.growth}</code>`;
+  return `
+            <p><b>1. צורך אנרגיה משוער (EER) לגיל ${p.age}: ${fmt(T.kcal)} קק"ל</b><br>
+            נוסחת IOM 2005 לילדים ונוער, כולל האנרגיה שהגוף משקיע בגדילה: ${formula}${T.method === "toddler" ? "" : `<br>${T.pa.toFixed(2)} = מקדם הפעילות לגיל ולמין`}</p><br>
+            <p><b>2. בלי גירעון ובלי עודף</b><br>מתחת לגיל 18 היעד הוא לפי צורכי הגדילה (האקדמיה האמריקאית לרפואת ילדים, 2016).</p><br>`;
+}
 function choice(field, val, title, sub, cur) {
   return `<button type="button" class="choice ${cur === val ? "on" : ""}" data-single="${field}" data-val="${val}">${title}${sub ? `<small>${sub}</small>` : ""}</button>`;
 }
@@ -229,9 +248,9 @@ function goalHint(k) {
 function validateStep(step, d) {
   if (step === "body") {
     if (!d.sex) return "נא לבחור מין";
-    if (!(d.age >= 18 && d.age <= 100)) return "גיל בין 18 ל-100";
-    if (!(d.weight >= 35 && d.weight <= 300)) return "משקל בין 35 ל-300 ק\"ג";
-    if (!(d.height >= 120 && d.height <= 230)) return "גובה בין 120 ל-230 ס\"מ";
+    if (!(d.age >= 1 && d.age <= 100)) return "גיל בין 1 ל-100";
+    if (!(d.weight >= 5 && d.weight <= 300)) return "משקל בין 5 ל-300 ק\"ג";
+    if (!(d.height >= 60 && d.height <= 230)) return "גובה בין 60 ל-230 ס\"מ";
   }
   if (step === "goal") { if (!d.goal) return "נא לבחור מטרה"; if (!d.activity) return "נא לבחור רמת פעילות"; }
   return "";
@@ -283,7 +302,7 @@ async function renderToday() {
     <div class="day-head">
       <div>
         <h1>${isToday ? `היי ${esc(user.name)} 👋` : dayLabel(day)}</h1>
-        <p class="muted">${N.GOALS[p.goal].he} · יעד יומי ${fmt(T.kcal)} קק"ל</p>
+        <p class="muted">${goalLabel(p)} · יעד יומי ${fmt(T.kcal)} קק"ל</p>
       </div>
       <div class="day-nav">
         <button id="prevDay" aria-label="יום קודם">›</button>
@@ -616,7 +635,7 @@ async function renderHistory() {
           <div class="card-head"><h2>משקל</h2></div>
           <form id="weighIn" class="weigh-row" novalidate>
             <label class="field">תאריך<input type="date" name="date" value="${todayStr()}" max="${todayStr()}"></label>
-            <label class="field">משקל<div class="unit-input"><input type="number" inputmode="decimal" name="kg" step="0.1" min="35" max="300" placeholder="${user.profile.weight}"><span>ק"ג</span></div></label>
+            <label class="field">משקל<div class="unit-input"><input type="number" inputmode="decimal" name="kg" step="0.1" min="5" max="300" placeholder="${user.profile.weight}"><span>ק"ג</span></div></label>
             <button class="btn">שמירה</button>
           </form>
           <p class="subtle" style="margin:8px 0 14px">השקילה האחרונה מעדכנת את היעדים היומיים אוטומטית.</p>
@@ -635,7 +654,7 @@ async function renderHistory() {
   $("#weighIn").addEventListener("submit", async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target), kg = Number(fd.get("kg")), date = String(fd.get("date"));
-    if (!(kg >= 35 && kg <= 300)) return toast("משקל בין 35 ל-300 ק\"ג");
+    if (!(kg >= 5 && kg <= 300)) return toast("משקל בין 5 ל-300 ק\"ג");
     try { const r = await api("PUT", "weights/" + date, { kg }); user.profile = r.profile; toast("השקילה נשמרה"); renderHistory(); }
     catch (err) { handleError(err); }
   });
@@ -681,9 +700,9 @@ function renderProfile() {
             <dt>גיל</dt><dd>${p.age}</dd>
             <dt>משקל</dt><dd>${p.weight} ק"ג</dd>
             <dt>גובה</dt><dd>${p.height} ס"מ</dd>
-            <dt>BMI</dt><dd>${T.bmi}</dd>
+            ${T.minor ? "" : `<dt>BMI</dt><dd>${T.bmi}</dd>`}
             <dt>פעילות</dt><dd>${N.ACTIVITY[p.activity].he}</dd>
-            <dt>מטרה</dt><dd>${N.GOALS[p.goal].he}</dd>
+            <dt>מטרה</dt><dd>${goalLabel(p)}</dd>
             <dt>תזונה</dt><dd>${N.DIETS[p.diet].he}</dd>
             <dt>אלרגיות</dt><dd>${p.allergies.length ? p.allergies.map((a) => N.ALLERGIES[a].he).join(", ") : "אין"}</dd>
           </dl>
@@ -704,13 +723,14 @@ function renderProfile() {
         <div class="card">
           <div class="card-head"><h2>איך חושבו היעדים שלך</h2></div>
           <div class="explain">
+            ${T.minor ? energyExplainChild(p, T) : `
             <p><b>1. קצב חילוף חומרים במנוחה (BMR): ${fmt(T.bmr)} קק"ל</b><br>
             נוסחת Mifflin-St Jeor: <code>10×${p.weight} + 6.25×${p.height} − 5×${p.age} ${p.sex === "male" ? "+ 5" : "− 161"}</code></p><br>
             <p><b>2. הוצאה יומית (TDEE): ${fmt(T.tdee)} קק"ל</b><br>BMR × מקדם פעילות ${N.ACTIVITY[p.activity].factor}</p><br>
             <p><b>3. יעד לפי המטרה: ${fmt(T.kcal)} קק"ל</b><br>
-            ${{ lose: "גירעון של 500 קק\"ל (המלצת NIH לירידה של כחצי ק\"ג בשבוע)", maintain: "ללא שינוי", gain: "עודף של 500 קק\"ל", muscle: "עודף של 10% (מסקירת Iraki et al. 2019)" }[p.goal]}</p><br>
-            <p><b>4. חלבון: ${T.protein} ג׳</b> (${T.proteinPerKg} ג׳ לק"ג) · <b>שומן: ${T.fat} ג׳</b> (${r0((T.fat * 9 / T.kcal) * 100)}% מהקלוריות) · <b>סיבים: ${T.fiber} ג׳</b> (14 ג׳ לכל 1000 קק"ל) · <b>פחמימות: ${T.carbs} ג׳</b> (היתרה, בלי סיבים — כמו בתוויות בישראל)</p><br>
-            <p><b>5. ויטמינים ומינרלים</b> לפי טבלאות ה-DRI של האקדמיה הלאומית למדעים בארה"ב, לפי גיל ומין${p.diet === "vegetarian" || p.diet === "vegan" ? " (ברזל × 1.8 לצמחונים/טבעונים)" : ""}.</p>
+            ${{ lose: "גירעון של 500 קק\"ל (המלצת NIH לירידה של כחצי ק\"ג בשבוע)", maintain: "ללא שינוי", gain: "עודף של 500 קק\"ל", muscle: "עודף של 10% (מסקירת Iraki et al. 2019)" }[p.goal]}</p><br>`}
+            <p><b>${T.minor ? 3 : 4}. חלבון: ${T.protein} ג׳</b> (${T.proteinPerKg} ג׳ לק"ג${T.minor ? ", ה-RDA לגיל" : ""}) · <b>שומן: ${T.fat} ג׳</b> (${r0((T.fat * 9 / T.kcal) * 100)}% מהקלוריות) · <b>סיבים: ${T.fiber} ג׳</b> (${T.minor ? "הצריכה המומלצת לגיל" : "14 ג׳ לכל 1000 קק\"ל"}) · <b>פחמימות: ${T.carbs} ג׳</b> (היתרה, בלי סיבים — כמו בתוויות בישראל)</p><br>
+            <p><b>${T.minor ? 4 : 5}. ויטמינים ומינרלים</b> לפי טבלאות ה-DRI של האקדמיה הלאומית למדעים בארה"ב, לפי גיל ומין${p.diet === "vegetarian" || p.diet === "vegan" ? " (ברזל × 1.8 לצמחונים/טבעונים)" : ""}.</p>
             ${T.notes.map((n) => `<div class="note warn" style="margin-top:12px">${n}</div>`).join("")}
             <p style="margin-top:14px"><a href="#sources">לרשימת המקורות המלאה ←</a></p>
           </div>
@@ -780,7 +800,9 @@ function renderSources() {
       <li><b>ויטמינים ומינרלים (RDA/AI)</b> — National Academies of Sciences, Engineering, and Medicine, Dietary Reference Intakes; כפי שמפורסמים בדפי העובדות של NIH Office of Dietary Supplements. <a href="https://ods.od.nih.gov/HealthInformation/nutrientrecommendations.aspx" target="_blank" rel="noopener">ods.od.nih.gov</a></li>
       <li><b>טווחי מאקרו (AMDR), סיבים ופחמימה מינימלית</b> — NASEM, Dietary Reference Intakes for Energy, Carbohydrate, Fiber, Fat, Fatty Acids, Cholesterol, Protein, and Amino Acids (2005). <a href="https://nap.nationalacademies.org/catalog/10490" target="_blank" rel="noopener">nap.nationalacademies.org</a></li>
       <li><b>אשלגן ונתרן</b> — NASEM, Dietary Reference Intakes for Sodium and Potassium (2019). <a href="https://nap.nationalacademies.org/catalog/25353" target="_blank" rel="noopener">nap.nationalacademies.org</a></li>
-      <li><b>נוסחת BMR</b> — Mifflin MD, St Jeor ST et al. Am J Clin Nutr. 1990;51(2):241-7. נמצאה המדויקת ביותר במבוגרים: Frankenfield D et al. J Am Diet Assoc. 2005;105(5):775-89.</li>
+      <li><b>צורך אנרגיה לילדים ונוער (גיל 1–17)</b> — Institute of Medicine. Dietary Reference Intakes for Energy, Carbohydrate, Fiber, Fat, Fatty Acids, Cholesterol, Protein, and Amino Acids. 2005, פרק 5 (נוסחאות EER ומקדמי פעילות). <a href="https://nap.nationalacademies.org/catalog/10490" target="_blank" rel="noopener">nap.nationalacademies.org</a></li>
+      <li><b>בלי דיאטות הגבלה לילדים ובני נוער</b> — Golden NH, Schneider M, Wood C; AAP Committee on Nutrition. Preventing Obesity and Eating Disorders in Adolescents. Pediatrics. 2016;138(3):e20161649.</li>
+      <li><b>נוסחת BMR (מגיל 18)</b> — Mifflin MD, St Jeor ST et al. Am J Clin Nutr. 1990;51(2):241-7. נמצאה המדויקת ביותר במבוגרים: Frankenfield D et al. J Am Diet Assoc. 2005;105(5):775-89.</li>
       <li><b>גירעון קלורי ומינימום קלוריות</b> — NIH NHLBI, Clinical Guidelines on the Identification, Evaluation, and Treatment of Overweight and Obesity in Adults.</li>
       <li><b>חלבון לספורטאים</b> — Thomas DT, Erdman KA, Burke LM. ACSM/AND/Dietitians of Canada Joint Position: Nutrition and Athletic Performance. 2016. · Jäger R et al. ISSN Position Stand: Protein and Exercise. 2017.</li>
       <li><b>חלבון לבניית שריר</b> — Morton RW et al. Br J Sports Med. 2018;52(6):376-384 (מטא-אנליזה).</li>

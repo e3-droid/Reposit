@@ -42,15 +42,17 @@ function cleanProfile(p) {
   if (!p || typeof p !== "object") fail(400, "פרופיל חסר");
   const out = {
     sex: ["male", "female"].includes(p.sex) ? p.sex : fail(400, "מין לא תקין"),
-    age: Math.round(numIn(p.age, 18, 100, "גיל")),
-    weight: Math.round(numIn(p.weight, 35, 300, "משקל") * 10) / 10,
-    height: Math.round(numIn(p.height, 120, 230, "גובה")),
+    age: Math.round(numIn(p.age, 1, 100, "גיל")),
+    weight: Math.round(numIn(p.weight, 5, 300, "משקל") * 10) / 10,
+    height: Math.round(numIn(p.height, 60, 230, "גובה")),
     activity: p.activity in N.ACTIVITY ? p.activity : fail(400, "רמת פעילות לא תקינה"),
     goal: p.goal in N.GOALS ? p.goal : fail(400, "מטרה לא תקינה"),
     diet: p.diet in N.DIETS ? p.diet : fail(400, "תזונה לא תקינה"),
     allergies: Array.isArray(p.allergies) ? [...new Set(p.allergies.filter((a) => a in N.ALLERGIES))] : [],
     likes: Array.isArray(p.likes) ? [...new Set(p.likes.filter((x) => Number.isInteger(x)))].slice(0, 300) : [],
   };
+  // Under 18 the only goal is growth-appropriate intake (see calcChildTargets).
+  if (out.age < N.ADULT_AGE) out.goal = "maintain";
   return out;
 }
 
@@ -273,7 +275,7 @@ async function handle(req, context) {
     const ws = await store("weights");
     let list = (await ws.get(uid)) || [];
     list = list.filter((w) => w.date !== m[1]);
-    if (method === "PUT") list.push({ date: m[1], kg: Math.round(numIn(body.kg, 35, 300, "משקל") * 10) / 10 });
+    if (method === "PUT") list.push({ date: m[1], kg: Math.round(numIn(body.kg, 5, 300, "משקל") * 10) / 10 });
     else if (method !== "DELETE") fail(405, "שיטה לא נתמכת");
     list.sort((a, b) => a.date.localeCompare(b.date));
     list = list.slice(-400);

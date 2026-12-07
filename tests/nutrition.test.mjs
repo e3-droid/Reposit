@@ -80,3 +80,34 @@ test("suggestions never exceed a food's realistic portion (e.g. one scoop of pro
   }
   assert.equal(CORE_FOODS.find((f) => f.id === 8547).max, 30);
 });
+
+test("children: IOM 2005 EER equations, including growth energy", () => {
+  // toddler, 13–35 months: 89×12 − 100 + 20 = 988
+  assert.equal(N.childEer({ sex: "male", age: 2, weight: 12, height: 87, activity: "sedentary" }).eer, 988);
+  // girl 8 y, sedentary (PA 1.00): 135.3 − 30.8×8 + 1×(10×25.6 + 934×1.28) + 20 = 1360.42
+  assert.ok(Math.abs(N.childEer({ sex: "female", age: 8, weight: 25.6, height: 128, activity: "sedentary" }).eer - 1360.42) < 0.01);
+  // boy 10 y, "moderate" → IOM "active" (PA 1.26): 88.5 − 619 + 1.26×(854.4 + 1246.14) + 25 = 2141.18
+  assert.ok(Math.abs(N.childEer({ sex: "male", age: 10, weight: 32, height: 138, activity: "moderate" }).eer - 2141.18) < 0.01);
+});
+
+test("children: no deficit or surplus whatever the goal; child DRIs, fiber AI and sodium", () => {
+  const base = { sex: "female", age: 15, weight: 55, height: 163, activity: "light", diet: "omnivore", allergies: [] };
+  const lose = N.calcTargets({ ...base, goal: "lose" }), keep = N.calcTargets({ ...base, goal: "maintain" }), gain = N.calcTargets({ ...base, goal: "gain" });
+  assert.equal(lose.kcal, keep.kcal);
+  assert.equal(gain.kcal, keep.kcal);
+  assert.equal(keep.minor, true);
+  assert.equal(keep.micros.iron, 15);       // girls 14–18
+  assert.equal(keep.micros.calcium, 1300);
+  assert.equal(keep.fiber, 26);             // AI girls 14–18
+  assert.equal(keep.protein, Math.round(0.85 * 55));
+  const tod = N.calcTargets({ ...base, sex: "male", age: 2, weight: 12, height: 87, goal: "maintain" });
+  assert.equal(tod.micros.calcium, 700);
+  assert.equal(tod.micros.iron, 7);
+  assert.equal(tod.sodiumMax, 1200);
+  assert.equal(tod.fiber, 19);
+  assert.ok(Math.abs(tod.protein - 13) <= 1); // 1.05 g/kg
+  // adults unchanged: 18 is an adult (Mifflin), still on the 14–18 micronutrient band
+  const adult18 = N.calcTargets({ ...base, age: 18, goal: "lose" });
+  assert.equal(adult18.method, "adult");
+  assert.equal(adult18.micros.iron, 15);
+});

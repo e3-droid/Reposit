@@ -90,7 +90,12 @@ test("login is rate limited after 10 attempts", async () => {
 test("validation rejects out-of-range profile and nutrient values", async () => {
   const c = client();
   await c("POST", "auth/signup", { name: "ז", email: "v@example.com", password: "password1" });
-  assert.equal((await c("PATCH", "me", { profile: { ...PROFILE, age: 12 } })).status, 400);
+  assert.equal((await c("PATCH", "me", { profile: { ...PROFILE, age: 0 } })).status, 400);
+  assert.equal((await c("PATCH", "me", { profile: { ...PROFILE, age: 101 } })).status, 400);
+  // children are accepted, and any weight-change goal is stored as "maintain"
+  const kid = await c("PATCH", "me", { profile: { ...PROFILE, age: 12, weight: 40, height: 150, goal: "lose" } });
+  assert.equal(kid.status, 200);
+  assert.equal(kid.body.profile.goal, "maintain");
   assert.equal((await c("PUT", "log/2026-12-06", { entries: [{ name: "x", n: { kcal: -5 } }] })).status, 400);
 });
 

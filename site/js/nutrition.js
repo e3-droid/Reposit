@@ -23,48 +23,62 @@ const MICROS = [
 ];
 
 /*
- * Dietary Reference Intakes (RDA, or AI where no RDA exists) for adults, from the
- * National Academies of Sciences, Engineering, and Medicine (NASEM) DRI summary tables,
- * as republished by NIH Office of Dietary Supplements fact sheets.
- * Bands: 18 (uses the 14–18 band), 19–30, 31–50, 51–70, 71+.
- * Not covered: pregnancy and lactation (the app tells the user so).
+ * Dietary Reference Intakes (RDA, or AI where no RDA exists) from the National Academies of
+ * Sciences, Engineering, and Medicine (NASEM) DRI summary tables, as republished by the NIH Office
+ * of Dietary Supplements fact sheets. Potassium: NASEM 2019 AIs.
+ * Bands: 1–3, 4–8, 9–13, 14–18, 19–30, 31–50, 51–70, 71+ (ages 1–8 are the same for both sexes).
+ * Not covered: infants under 1, pregnancy and lactation (the app tells the user so).
  */
 function band(age) {
-  if (age <= 18) return 0;
-  if (age <= 30) return 1;
-  if (age <= 50) return 2;
-  if (age <= 70) return 3;
-  return 4;
+  if (age <= 3) return 0;
+  if (age <= 8) return 1;
+  if (age <= 13) return 2;
+  if (age <= 18) return 3;
+  if (age <= 30) return 4;
+  if (age <= 50) return 5;
+  if (age <= 70) return 6;
+  return 7;
 }
-//               [14-18, 19-30, 31-50, 51-70, 71+]
+//               [1-3, 4-8, 9-13, 14-18, 19-30, 31-50, 51-70, 71+]
 const DRI = {
   male: {
-    vitA: [900, 900, 900, 900, 900], vitC: [75, 90, 90, 90, 90], vitD: [15, 15, 15, 15, 20],
-    vitE: [15, 15, 15, 15, 15], vitK: [75, 120, 120, 120, 120], b1: [1.2, 1.2, 1.2, 1.2, 1.2],
-    b2: [1.3, 1.3, 1.3, 1.3, 1.3], b3: [16, 16, 16, 16, 16], b6: [1.3, 1.3, 1.3, 1.7, 1.7],
-    folate: [400, 400, 400, 400, 400], b12: [2.4, 2.4, 2.4, 2.4, 2.4],
-    calcium: [1300, 1000, 1000, 1000, 1200], iron: [11, 8, 8, 8, 8],
-    magnesium: [410, 400, 420, 420, 420], zinc: [11, 11, 11, 11, 11],
-    potassium: [3000, 3400, 3400, 3400, 3400],
+    vitA: [300, 400, 600, 900, 900, 900, 900, 900], vitC: [15, 25, 45, 75, 90, 90, 90, 90],
+    vitD: [15, 15, 15, 15, 15, 15, 15, 20], vitE: [6, 7, 11, 15, 15, 15, 15, 15],
+    vitK: [30, 55, 60, 75, 120, 120, 120, 120], b1: [0.5, 0.6, 0.9, 1.2, 1.2, 1.2, 1.2, 1.2],
+    b2: [0.5, 0.6, 0.9, 1.3, 1.3, 1.3, 1.3, 1.3], b3: [6, 8, 12, 16, 16, 16, 16, 16],
+    b6: [0.5, 0.6, 1.0, 1.3, 1.3, 1.3, 1.7, 1.7], folate: [150, 200, 300, 400, 400, 400, 400, 400],
+    b12: [0.9, 1.2, 1.8, 2.4, 2.4, 2.4, 2.4, 2.4],
+    calcium: [700, 1000, 1300, 1300, 1000, 1000, 1000, 1200], iron: [7, 10, 8, 11, 8, 8, 8, 8],
+    magnesium: [80, 130, 240, 410, 400, 420, 420, 420], zinc: [3, 5, 8, 11, 11, 11, 11, 11],
+    potassium: [2000, 2300, 2500, 3000, 3400, 3400, 3400, 3400],
   },
   female: {
-    vitA: [700, 700, 700, 700, 700], vitC: [65, 75, 75, 75, 75], vitD: [15, 15, 15, 15, 20],
-    vitE: [15, 15, 15, 15, 15], vitK: [75, 90, 90, 90, 90], b1: [1.0, 1.1, 1.1, 1.1, 1.1],
-    b2: [1.0, 1.1, 1.1, 1.1, 1.1], b3: [14, 14, 14, 14, 14], b6: [1.2, 1.3, 1.3, 1.5, 1.5],
-    folate: [400, 400, 400, 400, 400], b12: [2.4, 2.4, 2.4, 2.4, 2.4],
-    calcium: [1300, 1000, 1000, 1200, 1200], iron: [15, 18, 18, 8, 8],
-    magnesium: [360, 310, 320, 320, 320], zinc: [9, 8, 8, 8, 8],
-    potassium: [2300, 2600, 2600, 2600, 2600],
+    vitA: [300, 400, 600, 700, 700, 700, 700, 700], vitC: [15, 25, 45, 65, 75, 75, 75, 75],
+    vitD: [15, 15, 15, 15, 15, 15, 15, 20], vitE: [6, 7, 11, 15, 15, 15, 15, 15],
+    vitK: [30, 55, 60, 75, 90, 90, 90, 90], b1: [0.5, 0.6, 0.9, 1.0, 1.1, 1.1, 1.1, 1.1],
+    b2: [0.5, 0.6, 0.9, 1.0, 1.1, 1.1, 1.1, 1.1], b3: [6, 8, 12, 14, 14, 14, 14, 14],
+    b6: [0.5, 0.6, 1.0, 1.2, 1.3, 1.3, 1.5, 1.5], folate: [150, 200, 300, 400, 400, 400, 400, 400],
+    b12: [0.9, 1.2, 1.8, 2.4, 2.4, 2.4, 2.4, 2.4],
+    calcium: [700, 1000, 1300, 1300, 1000, 1000, 1200, 1200], iron: [7, 10, 8, 15, 18, 18, 8, 8],
+    magnesium: [80, 130, 240, 360, 310, 320, 320, 320], zinc: [3, 5, 8, 9, 8, 8, 8, 8],
+    potassium: [2000, 2300, 2300, 2300, 2600, 2600, 2600, 2600],
   },
 };
+// Sodium Chronic Disease Risk Reduction intake (NASEM 2019), by age.
+const sodiumCdrr = (age) => (age <= 3 ? 1200 : age <= 8 ? 1500 : age <= 13 ? 1800 : 2300);
 
+// factor: adult TDEE multiplier on BMR. pa: the IOM 2005 physical-activity coefficient category
+// used for ages 3–18 (sedentary / low active / active / very active).
 const ACTIVITY = {
-  sedentary: { he: "יושבני (כמעט בלי פעילות)", factor: 1.2 },
-  light: { he: "קל (1–3 אימונים בשבוע)", factor: 1.375 },
-  moderate: { he: "בינוני (3–5 אימונים בשבוע)", factor: 1.55 },
-  active: { he: "גבוה (6–7 אימונים בשבוע)", factor: 1.725 },
-  very: { he: "גבוה מאוד (עבודה פיזית + אימונים)", factor: 1.9 },
+  sedentary: { he: "יושבני (כמעט בלי פעילות)", factor: 1.2, pa: 0 },
+  light: { he: "קל (1–3 אימונים בשבוע)", factor: 1.375, pa: 1 },
+  moderate: { he: "בינוני (3–5 אימונים בשבוע)", factor: 1.55, pa: 2 },
+  active: { he: "גבוה (6–7 אימונים בשבוע)", factor: 1.725, pa: 3 },
+  very: { he: "גבוה מאוד (עבודה פיזית + אימונים)", factor: 1.9, pa: 3 },
 };
+// IOM 2005 PA coefficients, ages 3–18: [sedentary, low active, active, very active]
+const PA_CHILD = { male: [1.00, 1.13, 1.26, 1.42], female: [1.00, 1.16, 1.31, 1.56] };
+const ADULT_AGE = 18;
 
 const GOALS = {
   lose: { he: "ירידה במשקל", icon: "⬇️" },
@@ -107,7 +121,25 @@ function bmr(p) {
   return p.sex === "male" ? base + 5 : base - 161;
 }
 
+/*
+ * Estimated Energy Requirement for children (IOM 2005, DRI for Energy, Carbohydrate, Fiber, Fat,
+ * Fatty Acids, Cholesterol, Protein, and Amino Acids, ch. 5). Includes the energy deposited by growth
+ * (+20 kcal at 1–8 years, +25 at 9–18). Ages 1–2: EER = 89×weight − 100 + 20 (13–35 months).
+ */
+function childEer(p) {
+  const hM = p.height / 100;
+  if (p.age < 3) return { eer: 89 * p.weight - 100 + 20, method: "toddler" };
+  const pa = PA_CHILD[p.sex][ACTIVITY[p.activity].pa];
+  const growth = p.age <= 8 ? 20 : 25;
+  const eer = p.sex === "male"
+    ? 88.5 - 61.9 * p.age + pa * (26.7 * p.weight + 903 * hM) + growth
+    : 135.3 - 30.8 * p.age + pa * (10.0 * p.weight + 934 * hM) + growth;
+  return { eer, method: "child", pa, growth };
+}
+
 function calcTargets(p) {
+  const minor = p.age < ADULT_AGE;
+  if (minor) return calcChildTargets(p);
   const B = bmr(p);
   const tdee = B * ACTIVITY[p.activity].factor;
   const notes = [];
@@ -157,6 +189,45 @@ function calcTargets(p) {
   if (carbs < 130) notes.push("הפחמימות מתחת ל-130 גרם (המינימום המומלץ של NASEM) — מומלץ להתייעץ עם דיאטנ/ית.");
   carbs = Math.max(carbs, 0);
 
+  return {
+    method: "adult", minor: false,
+    bmr: Math.round(B), tdee: Math.round(tdee), kcal, protein, fat, carbs, fiber,
+    sodiumMax: sodiumCdrr(p.age),
+    micros: microTargets(p), bmi: Math.round(bmi * 10) / 10, proteinPerKg, notes,
+    split: split(protein, carbs, fat),
+  };
+}
+
+/*
+ * Ages 1–17. Energy = EER, with no deficit or surplus whatever the goal: growing children should not
+ * follow calorie-restricted or weight-gain diets without a clinician (AAP, Golden et al., Pediatrics 2016).
+ * Protein = RDA in g/kg (NASEM): 1.05 (1–3 y), 0.95 (4–13 y), 0.85 (14–18 y).
+ * Fat = middle of the AMDR: 35% (1–3 y, AMDR 30–40%), 30% (4–18 y, AMDR 25–35%).
+ * Fiber = NASEM AI by age/sex. Carbohydrate = the remainder (available carbs, as in Tzameret).
+ */
+function calcChildTargets(p) {
+  const notes = ["מתחת לגיל 18 היעד הוא לפי צורכי הגדילה, בלי גירעון או עודף. ירידה או עלייה במשקל בילדים ובני נוער — רק בליווי רופא/ת ילדים או דיאטנ/ית."];
+  const E = childEer(p);
+  const kcal = Math.round(E.eer / 10) * 10;
+  const proteinPerKg = p.age <= 3 ? 1.05 : p.age <= 13 ? 0.95 : 0.85;
+  const protein = Math.round(proteinPerKg * p.weight);
+  const fat = Math.round((kcal * (p.age <= 3 ? 0.35 : 0.30)) / 9);
+  // Fiber: NASEM Adequate Intake by age and sex (for children the published AI, not 14 g/1000 kcal).
+  const fiber = p.age <= 3 ? 19 : p.age <= 8 ? 25 : p.age <= 13 ? (p.sex === "male" ? 31 : 26) : (p.sex === "male" ? 38 : 26);
+  let carbs = Math.round((kcal - protein * 4 - fat * 9 - fiber * 2) / 4);
+  if (carbs < 130) notes.push("הפחמימות מתחת ל-130 גרם (המינימום המומלץ של NASEM מגיל שנה) — מומלץ להתייעץ עם דיאטנ/ית.");
+  carbs = Math.max(carbs, 0);
+  const hM = p.height / 100;
+  return {
+    method: E.method, minor: true, pa: E.pa, growth: E.growth,
+    bmr: null, tdee: Math.round(E.eer), kcal, protein, fat, carbs, fiber,
+    sodiumMax: sodiumCdrr(p.age),
+    micros: microTargets(p), bmi: Math.round((p.weight / (hM * hM)) * 10) / 10, proteinPerKg, notes,
+    split: split(protein, carbs, fat),
+  };
+}
+
+function microTargets(p) {
   const micros = {};
   const b = band(p.age);
   for (const m of MICROS) {
@@ -165,17 +236,13 @@ function calcTargets(p) {
     if (m.key === "iron" && (p.diet === "vegetarian" || p.diet === "vegan")) v = Math.round(v * 1.8 * 10) / 10;
     micros[m.key] = v;
   }
+  return micros;
+}
 
-  return {
-    bmr: Math.round(B), tdee: Math.round(tdee), kcal, protein, fat, carbs, fiber,
-    sodiumMax: 2300, // NASEM Chronic Disease Risk Reduction intake (CDRR) for sodium
-    micros, bmi: Math.round(bmi * 10) / 10, proteinPerKg, notes,
-    // share of the wheel: each macro's calories as a fraction of macro calories (sums to 1)
-    split: (() => {
-      const p = protein * 4, c = carbs * 4, f = fat * 9, t = p + c + f;
-      return { protein: p / t, carbs: c / t, fat: f / t };
-    })(),
-  };
+// share of the wheel: each macro's calories as a fraction of macro calories (sums to 1)
+function split(protein, carbs, fat) {
+  const p = protein * 4, c = carbs * 4, f = fat * 9, t = p + c + f;
+  return { protein: p / t, carbs: c / t, fat: f / t };
 }
 
 // ---------- Food helpers ----------
@@ -195,7 +262,7 @@ function scaleFood(food, grams) {
 }
 
 export const NUTRITION = {
-  MICROS, DRI, ACTIVITY, GOALS, DIETS, ALLERGIES, CATEGORIES,
-  bmr, calcTargets, excludedTags, foodAllowed, scaleFood,
+  MICROS, DRI, ACTIVITY, GOALS, DIETS, ALLERGIES, CATEGORIES, ADULT_AGE, PA_CHILD,
+  bmr, childEer, calcTargets, excludedTags, foodAllowed, scaleFood,
 };
 export default NUTRITION;
